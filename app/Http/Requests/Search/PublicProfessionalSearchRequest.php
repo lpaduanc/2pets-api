@@ -30,6 +30,9 @@ class PublicProfessionalSearchRequest extends FormRequest
     /** @var list<string> */
     private const MULTI_VALUE_FILTERS = ['professional_type', 'service_category', 'specialty', 'species'];
 
+    /** @var list<string> */
+    private const BOOLEAN_FILTERS = ['available_now', 'home_service'];
+
     /**
      * Teto da ÚNICA dimensão de texto livre. Não é burocracia: cada especialidade extra
      * multiplica os predicados do OR de `ProfessionalAttributeFilter` (uma forma armazenada
@@ -54,7 +57,7 @@ class PublicProfessionalSearchRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        $this->merge($this->multiValueFilters());
+        $this->merge([...$this->multiValueFilters(), ...$this->booleanFilters()]);
     }
 
     /**
@@ -90,6 +93,7 @@ class PublicProfessionalSearchRequest extends FormRequest
             'sort_by' => ['nullable', 'string', 'in:distance,rating,relevance,price_low,price_high'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
             'available_now' => ['nullable', 'boolean'],
+            'home_service' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1'],
         ];
     }
@@ -155,6 +159,29 @@ class PublicProfessionalSearchRequest extends FormRequest
             }
 
             $filters[$filter] = $this->presentValuesOf($this->input($filter));
+        }
+
+        return $filters;
+    }
+
+    /**
+     * Na query string o app manda `true` como TEXTO (é como o axios serializa booleano), e a
+     * regra `boolean` só aceita 1/0: sem isto, ligar "Aberto agora" ou "Atende em casa" dava
+     * 422. Valor irreconhecível segue como veio, para a regra rejeitar.
+     *
+     * @return array<string, mixed>
+     */
+    private function booleanFilters(): array
+    {
+        $filters = [];
+
+        foreach (self::BOOLEAN_FILTERS as $filter) {
+            if (! $this->filled($filter)) {
+                continue;
+            }
+
+            $rawValue = $this->input($filter);
+            $filters[$filter] = filter_var($rawValue, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $rawValue;
         }
 
         return $filters;

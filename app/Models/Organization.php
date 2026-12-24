@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
@@ -153,6 +154,12 @@ class Organization extends Model implements HasDepositSettings
     public function members(): HasMany
     {
         return $this->hasMany(OrganizationMember::class);
+    }
+
+    /** Vínculo do dono: a conta dele é o perfil público do estabelecimento. */
+    public function owner(): HasOne
+    {
+        return $this->hasOne(OrganizationMember::class)->where('role', OrganizationMember::ROLE_OWNER);
     }
 
     public function invitations(): HasMany

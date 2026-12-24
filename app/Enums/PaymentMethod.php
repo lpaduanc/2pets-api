@@ -21,11 +21,6 @@ enum PaymentMethod: string
         };
     }
 
-    public function allowsInstallments(): bool
-    {
-        return $this === self::CREDIT_CARD;
-    }
-
     /** @return list<string> */
     public static function values(): array
     {

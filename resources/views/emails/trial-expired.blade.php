@@ -1,9 +1,9 @@
 @extends('emails.layout')
 @section('title', 'Trial Expirado')
 @section('content')
-    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Seu periodo de teste expirou</h1>
+    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Seu período de teste expirou</h1>
     <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 16px 0;">
-        O periodo de teste do plano <strong>{{ $planName }}</strong> chegou ao fim.
+        O período de teste do plano <strong>{{ $planName }}</strong> chegou ao fim.
         Sua conta foi convertida para o plano gratuito.
     </p>
     <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 24px 0;">

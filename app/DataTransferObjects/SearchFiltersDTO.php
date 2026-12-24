@@ -48,6 +48,7 @@ final readonly class SearchFiltersDTO
         public array $specialties = [],
         /** @var list<string> */
         public array $species = [],
+        public bool $homeService = false,
     ) {}
 
     public static function fromRequest(array $data): self
@@ -70,6 +71,7 @@ final readonly class SearchFiltersDTO
             page: isset($data['page']) ? max(1, (int) $data['page']) : 1,
             specialties: self::normalizeFilterList($data['specialty'] ?? null),
             species: self::normalizeFilterList($data['species'] ?? null),
+            homeService: filter_var($data['home_service'] ?? false, FILTER_VALIDATE_BOOLEAN),
         );
     }
 
@@ -146,6 +148,7 @@ final readonly class SearchFiltersDTO
             page: $this->page,
             specialties: $this->specialties,
             species: $this->species,
+            homeService: $this->homeService,
         );
     }
 

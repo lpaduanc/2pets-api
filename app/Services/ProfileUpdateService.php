@@ -102,7 +102,7 @@ final class ProfileUpdateService
 
         if (! isset($data['new_password'])) {
             throw ValidationException::withMessages([
-                'new_password' => ['A nova senha e obrigatoria quando a senha atual e informada.'],
+                'new_password' => ['A nova senha é obrigatória quando a senha atual é informada.'],
             ]);
         }
 

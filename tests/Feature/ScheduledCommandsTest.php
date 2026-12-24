@@ -36,5 +36,20 @@ class ScheduledCommandsTest extends TestCase
 
         $this->assertNotNull($event, 'reminders:health não deveria ter sido removido do schedule.');
         $this->assertSame('0 8 * * *', $event->expression);
+        $this->assertSame('America/Sao_Paulo', (string) $event->timezone, 'Em UTC o aviso chegaria às 5h da manhã.');
+    }
+
+    public function test_medication_doses_are_checked_every_five_minutes(): void
+    {
+        $this->app->make(ConsoleKernel::class)->bootstrap();
+
+        $event = collect($this->app->make(Schedule::class)->events())
+            ->first(fn ($scheduledEvent): bool => str_contains($scheduledEvent->command, 'reminders:medication-doses'));
+
+        $this->assertNotNull($event, 'Sem este agendamento nenhum aviso de dose sai.');
+        $this->assertSame('*/5 * * * *', $event->expression);
+        $this->assertTrue($event->withoutOverlapping);
+        $this->assertTrue($event->onOneServer);
+        $this->assertSame(10, $event->expiresAt, 'Com a trava padrão de 24 h, um processo morto calaria os avisos do dia.');
     }
 }

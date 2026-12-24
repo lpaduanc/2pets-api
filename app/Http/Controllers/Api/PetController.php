@@ -13,10 +13,9 @@ use App\Http\Resources\PetResource;
 use App\Http\Resources\PetSearchResultResource;
 use App\Models\Breed;
 use App\Models\Pet;
-use App\Models\PetMedication;
 use App\Models\PetVetAccess;
-use App\Models\Vaccination;
 use App\Notifications\PetUpdatedByVet;
+use App\Services\Pet\PetReportedHistorySync;
 use App\Services\Pet\PetSearchService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -49,6 +48,8 @@ class PetController extends Controller
         'created_at',
         'updated_at',
     ];
+
+    public function __construct(private readonly PetReportedHistorySync $historySync) {}
 
     /**
      * Display a listing of pets.
@@ -111,8 +112,8 @@ class PetController extends Controller
 
             $pet = Pet::create($data);
 
-            $this->syncVaccines($pet, $vaccines, $request->user()->id);
-            $this->syncMedications($pet, $medications);
+            $this->historySync->addVaccines($pet, $vaccines, $request->user()->id);
+            $this->historySync->addMedications($pet, $medications);
 
             return $pet;
         });
@@ -183,12 +184,8 @@ class PetController extends Controller
 
             $pet->update($data);
 
-            if ($vaccines !== null) {
-                $this->syncVaccines($pet, $vaccines, $request->user()->id);
-            }
-            if ($medications !== null) {
-                $this->syncMedications($pet, $medications);
-            }
+            $this->historySync->addVaccines($pet, $vaccines, $request->user()->id);
+            $this->historySync->addMedications($pet, $medications);
         });
 
         $this->attachChangeReasonToLatestActivity($pet, $changeReason);
@@ -252,46 +249,6 @@ class PetController extends Controller
         unset($data['vaccines'], $data['medications'], $data['photo']);
 
         return [$vaccines, $medications];
-    }
-
-    private function syncVaccines(Pet $pet, ?array $vaccines, int $userId): void
-    {
-        if (! is_array($vaccines)) {
-            return;
-        }
-        foreach ($vaccines as $v) {
-            if (empty($v['name']) || empty($v['applied_date'])) {
-                continue;
-            }
-            Vaccination::create([
-                'pet_id' => $pet->id,
-                'professional_id' => $userId,
-                'vaccine_name' => $v['name'],
-                'application_date' => $v['applied_date'],
-                'next_dose_date' => $v['next_dose_date'] ?? null,
-                'dose_number' => 1,
-            ]);
-        }
-    }
-
-    private function syncMedications(Pet $pet, ?array $medications): void
-    {
-        if (! is_array($medications)) {
-            return;
-        }
-        foreach ($medications as $m) {
-            if (empty($m['name'])) {
-                continue;
-            }
-            PetMedication::create([
-                'pet_id' => $pet->id,
-                'name' => $m['name'],
-                'dosage' => $m['dosage'] ?? '',
-                'frequency' => $m['frequency'] ?? '',
-                'start_date' => \App\Support\BusinessClock::todayString(),
-                'active' => true,
-            ]);
-        }
     }
 
     private function storePhoto($file): string

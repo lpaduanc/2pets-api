@@ -115,11 +115,12 @@ return [
         'from_number' => env('SMS_FROM_NUMBER', '2Pets'),
     ],
 
-    // Mercado Pago
+    // Mercado Pago. `?:` e não o 2º argumento de env(): a chave costuma existir vazia no .env, e
+    // aí o default não se aplica. `MERCADOPAGO_*` é o nome antigo, aceito como reserva.
     'mercadopago' => [
-        'access_token' => env('MERCADOPAGO_ACCESS_TOKEN'),
-        'public_key' => env('MERCADOPAGO_PUBLIC_KEY'),
-        'webhook_secret' => env('MERCADOPAGO_WEBHOOK_SECRET'),
+        'access_token' => env('MERCADO_PAGO_ACCESS_TOKEN') ?: env('MERCADOPAGO_ACCESS_TOKEN'),
+        'public_key' => env('MERCADO_PAGO_PUBLIC_KEY') ?: env('MERCADOPAGO_PUBLIC_KEY'),
+        'webhook_secret' => env('MERCADO_PAGO_WEBHOOK_SECRET') ?: env('MERCADOPAGO_WEBHOOK_SECRET'),
     ],
 
     // Daily.co Video API

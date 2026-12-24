@@ -215,6 +215,7 @@ class AppointmentJourneyEndToEndTest extends TestCase
     public function test_full_tutor_journey_with_deposit_enabled(): void
     {
         Notification::fake();
+        config(['services.mercadopago.access_token' => 'TEST-token']);
         Http::fake(['api.mercadopago.com/*' => Http::response(['id' => 'mp-e2e-test', 'status' => 'pending'], 201)]);
 
         [

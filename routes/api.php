@@ -70,6 +70,7 @@ use App\Http\Controllers\Api\MedicalRecordAttachmentController;
 use App\Http\Controllers\Api\MedicalRecordController;
 use App\Http\Controllers\Api\MedicalRecordPetDataController;
 use App\Http\Controllers\Api\MedicalRecordReadController;
+use App\Http\Controllers\Api\MedicationDoseController;
 use App\Http\Controllers\Api\MessageController;
 use App\Http\Controllers\Api\NewPatientAppointmentController;
 use App\Http\Controllers\Api\NotificationController;
@@ -488,6 +489,10 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     // — não há ação nova, só uma vitrine dedicada para o app do tutor.
     Route::get('/me/pending-links', [PetVetAccessController::class, 'pendingLinksForTutor']);
 
+    // Agenda de remédios do tutor: doses do dia e registro de dada/pulada.
+    Route::get('/me/medication-doses', [MedicationDoseController::class, 'index']);
+    Route::post('/me/medication-doses', [MedicationDoseController::class, 'store']);
+
     // Promover item de prescrição a `PetMedication` — SEMPRE ação explícita do tutor (doc de
     // domínio docs/atendimento-veterinario/02-receituario-dominio.md §5.2), por isso fora do
     // prefixo `professional/`.
@@ -570,7 +575,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
 
     // Tutor Appointments
     Route::get('/appointments', function (Request $request) {
-        $query = Appointment::with(['professional.professional', 'pet', 'service'])
+        $query = Appointment::with(\App\Support\Appointment\TutorAppointmentRelations::for($request->user()))
             ->where('client_id', $request->user()->id);
 
         if ($request->has('status')) {
@@ -582,7 +587,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         return \App\Http\Resources\AppointmentResource::collection($appointments);
     });
     Route::get('/appointments/{id}', function (Request $request, $id) {
-        $appointment = Appointment::with(['professional.professional', 'pet', 'service'])
+        $appointment = Appointment::with(\App\Support\Appointment\TutorAppointmentRelations::for($request->user()))
             ->where('client_id', $request->user()->id)
             ->findOrFail($id);
 
@@ -599,7 +604,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
 
         return response()->json([
             'message' => 'Appointment cancelled successfully',
-            'data' => new \App\Http\Resources\AppointmentResource($cancelled->load(['professional.professional', 'pet', 'service'])),
+            'data' => new \App\Http\Resources\AppointmentResource($cancelled->load(\App\Support\Appointment\TutorAppointmentRelations::for($request->user()))),
         ]);
     });
 

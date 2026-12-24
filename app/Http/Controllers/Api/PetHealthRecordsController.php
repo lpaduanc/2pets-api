@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\DataTransferObjects\LockedClinicalStock;
 use App\Http\Controllers\Concerns\AuthorizesPetAccess;
 use App\Http\Controllers\Controller;
+use App\Http\Resources\PetMedicationResource;
 use App\Models\Exam;
 use App\Models\Pet;
 use App\Models\PetDeworming;
@@ -14,9 +15,11 @@ use App\Models\User;
 use App\Models\Vaccination;
 use App\Notifications\PetUpdatedByVet;
 use App\Services\Inventory\ClinicalStockDeductionService;
+use App\Services\Medication\PetMedicationInput;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -47,6 +50,7 @@ class PetHealthRecordsController extends Controller
 
     public function __construct(
         private readonly ClinicalStockDeductionService $stockDeductionService,
+        private readonly PetMedicationInput $medicationInput,
     ) {}
 
     private static function types(): array
@@ -86,6 +90,7 @@ class PetHealthRecordsController extends Controller
                     'start_date' => ['nullable', 'date'],
                     'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
                     'active' => ['nullable', 'boolean'],
+                    ...PetMedicationInput::reminderRules(),
                     'notes' => ['nullable', 'string', 'max:1000'],
                 ],
                 'order' => ['start_date', 'desc'],
@@ -134,9 +139,15 @@ class PetHealthRecordsController extends Controller
             $query->with('images');
         }
 
+        if ($type === 'medications') {
+            $query->with('upcomingRecordedDoses');
+        }
+
         $records = $query->get();
 
-        return response()->json(['data' => $records]);
+        return response()->json([
+            'data' => $type === 'medications' ? PetMedicationResource::collection($records) : $records,
+        ]);
     }
 
     public function store(Request $request, int $petId, string $type)
@@ -145,9 +156,13 @@ class PetHealthRecordsController extends Controller
         $config = $this->config($type);
 
         $rules = $this->rulesFor($config, $type);
-        $data = Validator::make($request->all(), $rules)->validate();
+        $data = Validator::make($request->all(), $rules, PetMedicationInput::messages())->validate();
         $changeReason = $data['change_reason'] ?? null;
         unset($data['change_reason']);
+
+        if ($type === 'medications') {
+            $data = $this->medicationInput->forCreate($data, $this->isPetOwner($request->user(), $pet));
+        }
 
         $data['pet_id'] = $pet->id;
 
@@ -168,7 +183,7 @@ class PetHealthRecordsController extends Controller
         ]);
 
         return response()->json([
-            'data' => $record->fresh(),
+            'data' => $this->present($record),
             'message' => 'Registro adicionado com sucesso.',
         ], 201);
     }
@@ -182,9 +197,13 @@ class PetHealthRecordsController extends Controller
 
         $rules = $this->relaxRequired($config['fields']);
         $rules['change_reason'] = ['nullable', 'string', 'max:1000'];
-        $data = Validator::make($request->all(), $rules)->validate();
+        $data = Validator::make($request->all(), $rules, PetMedicationInput::messages())->validate();
         $changeReason = $data['change_reason'] ?? null;
         unset($data['change_reason']);
+
+        if ($record instanceof PetMedication) {
+            $data = $this->medicationInput->forUpdate($record, $data, $this->isPetOwner($request->user(), $pet));
+        }
 
         $record->update($data);
 
@@ -197,7 +216,7 @@ class PetHealthRecordsController extends Controller
         ]);
 
         return response()->json([
-            'data' => $record->fresh(),
+            'data' => $this->present($record),
             'message' => 'Registro atualizado com sucesso.',
         ]);
     }
@@ -272,7 +291,7 @@ class PetHealthRecordsController extends Controller
         ]);
 
         return response()->json([
-            'data' => $medication->fresh(),
+            'data' => $this->present($medication),
             'message' => 'Medicação desativada com sucesso.',
         ]);
     }
@@ -375,6 +394,13 @@ class PetHealthRecordsController extends Controller
     // ────────────────────────────────────────────────────────────────────
     // Internals
     // ────────────────────────────────────────────────────────────────────
+
+    private function present(Model $record): Model|JsonResource|null
+    {
+        $fresh = $record->fresh();
+
+        return $fresh instanceof PetMedication ? new PetMedicationResource($fresh) : $fresh;
+    }
 
     private function config(string $type): array
     {

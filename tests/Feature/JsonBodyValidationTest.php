@@ -145,10 +145,12 @@ class JsonBodyValidationTest extends TestCase
         // satisfaz a resolução do container, igual ao padrão já usado em PaymentTest.
         $this->app->instance(PaymentGatewayInterface::class, Mockery::mock(PaymentGatewayInterface::class));
 
-        $response = $this->postJson('/api/webhooks/stripe', [
-            'type' => 'payment_intent.succeeded',
-            'data' => ['object' => ['id' => 'pi_123']],
-        ]);
+        config(['services.stripe.webhook_secret' => 'whsec_teste']);
+        $event = ['type' => 'payment_intent.succeeded', 'data' => ['object' => ['id' => 'pi_123']]];
+        $timestamp = now()->getTimestamp();
+        $signature = hash_hmac('sha256', $timestamp.'.'.json_encode($event), 'whsec_teste');
+
+        $response = $this->postJson('/api/webhooks/stripe', $event, ['Stripe-Signature' => "t={$timestamp},v1={$signature}"]);
 
         $response->assertOk();
         $response->assertJson(['success' => true]);
@@ -163,6 +165,7 @@ class JsonBodyValidationTest extends TestCase
     public function test_mercadopago_webhook_still_accepts_its_json_object_payload(): void
     {
         $mock = Mockery::mock(PaymentGatewayInterface::class);
+        $mock->shouldReceive('verifyWebhookSignature')->andReturn(true);
         $mock->shouldReceive('parseWebhookPayload')
             ->andReturn(['event_type' => 'payment', 'payment_id' => 'mp_123']);
 

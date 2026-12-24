@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\PaymentPurpose;
 use App\Enums\PaymentStatus;
 use App\Models\Appointment;
+use App\Models\Breed;
 use App\Models\Payment;
 use App\Models\Pet;
 use App\Models\User;
@@ -40,6 +41,47 @@ class TutorRecentActivityTest extends TestCase
         $this->assertSame('Rex', $item['pet_name']);
         $this->assertStringContainsString('peso', mb_strtolower($item['description']));
         $this->assertSame("/tutor/pets/{$pet->id}/overview", $item['link']);
+    }
+
+    public function test_lost_and_found_are_described_without_technical_fields(): void
+    {
+        $lost = ['is_lost' => true, 'lost_alert_message' => 'Fugiu no parque', 'lost_since' => now()];
+
+        $this->assertSame('Rex foi marcado(a) como perdido(a).', $this->descriptionAfter(['is_lost' => false], $lost));
+        $this->assertSame(
+            'Rex foi marcado(a) como encontrado(a).',
+            $this->descriptionAfter($lost, ['is_lost' => false, 'lost_alert_message' => null, 'lost_since' => null]),
+        );
+        $this->assertSame(
+            'Rex foi marcado(a) como perdido(a). Dados de Rex atualizados: peso',
+            $this->descriptionAfter(['is_lost' => false, 'weight' => 10], [...$lost, 'weight' => 12]),
+        );
+    }
+
+    public function test_paired_columns_are_described_once_and_acronyms_are_kept(): void
+    {
+        $breed = Breed::factory()->create();
+
+        $this->assertSame('Dados de Rex atualizados: raça, castrado, RG Animal', $this->descriptionAfter(
+            ['breed' => 'SRD', 'neutered' => false, 'neutered_status' => 'no'],
+            ['breed' => 'Poodle', 'breed_id' => $breed->id, 'neutered' => true, 'neutered_status' => 'yes', 'animal_registry_number' => 'BR-1'],
+        ));
+    }
+
+    /**
+     * @param  array<string, mixed>  $before
+     * @param  array<string, mixed>  $after
+     */
+    private function descriptionAfter(array $before, array $after): ?string
+    {
+        $tutor = User::factory()->tutor()->create();
+        $pet = Pet::factory()->create(['user_id' => $tutor->id, 'name' => 'Rex', ...$before]);
+        Sanctum::actingAs($tutor);
+        $pet->update($after);
+
+        $items = $this->getJson('/api/dashboard/stats')->assertOk()->json('data.recentActivity');
+
+        return collect($items)->firstWhere('title', 'Dados atualizados')['description'];
     }
 
     public function test_appointment_confirmation_appears_in_recent_activity(): void

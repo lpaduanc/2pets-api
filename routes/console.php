@@ -2,11 +2,31 @@
 
 use Illuminate\Support\Facades\Schedule;
 
-// Health reminders - daily at 8:00 AM
+// Lembretes de saúde às 8h de São Paulo: em UTC sairiam às 5h da manhã do tutor.
 Schedule::command('reminders:health')->dailyAt('08:00')
+    ->timezone('America/Sao_Paulo')
     ->withoutOverlapping()
     ->onOneServer()
     ->appendOutputTo(storage_path('logs/health-reminders.log'));
+
+/**
+ * Lembrete do próximo banho. 12:00 UTC = 09:00 em São Paulo: é um convite a agendar, precisa
+ * chegar com o comércio abrindo. Um aviso por banho (trava no `reminders`).
+ */
+Schedule::command('reminders:grooming')->dailyAt('12:00')
+    ->withoutOverlapping()
+    ->onOneServer()
+    ->appendOutputTo(storage_path('logs/grooming-reminders.log'));
+
+/**
+ * Aviso de remédio por dose. A cada 5 min: é o atraso máximo entre o horário da dose e o aviso.
+ * A trava expira em 10 min (o padrão é 24 h): um processo morto no meio não pode calar os avisos
+ * do dia. Execução sobreposta não duplica, o índice único de `medication_doses` garante.
+ */
+Schedule::command('reminders:medication-doses')->everyFiveMinutes()
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->appendOutputTo(storage_path('logs/medication-dose-reminders.log'));
 
 /**
  * `notifications:send` nunca esteve agendado — achado na Fase 8 junto com a migration

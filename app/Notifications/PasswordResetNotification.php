@@ -23,7 +23,7 @@ class PasswordResetNotification extends Notification
     public function toMail($notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Redefinicao de Senha - 2pets')
+            ->subject('Redefinição de Senha - 2pets')
             ->view('emails.password-reset', [
                 'resetUrl' => $this->resetUrl,
                 'userName' => $this->userName,

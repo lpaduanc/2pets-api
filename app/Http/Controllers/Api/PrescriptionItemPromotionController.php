@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\PetMedicationResource;
 use App\Models\Prescription;
 use App\Models\PrescriptionItem;
 use App\Services\Medical\PrescriptionMedicationPromotionService;
+use App\Support\Medication\TreatmentDuration;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -31,9 +33,11 @@ final class PrescriptionItemPromotionController extends Controller
         $medication = $this->promotionService->promote($item, $prescription);
 
         return response()->json([
-            'data' => $medication->fresh(),
-            'message' => 'Medicação adicionada à lista de uso contínuo.',
-        ], 201);
+            'data' => new PetMedicationResource($medication->fresh()),
+            'message' => $medication->wasRecentlyCreated
+                ? 'Medicação adicionada à lista do pet.'
+                : 'Esta medicação já está na lista do pet.',
+        ], $medication->wasRecentlyCreated ? 201 : 200);
     }
 
     private function itemOwnedByTutor(Request $request, int $prescriptionId, int $itemId): PrescriptionItem
@@ -45,7 +49,7 @@ final class PrescriptionItemPromotionController extends Controller
         $pet = $item->prescription->pet;
 
         if ($pet === null || $pet->user_id !== $request->user()->id) {
-            abort(403, 'Somente o tutor do pet pode adicionar esta medicação à lista de uso contínuo.');
+            abort(403, 'Somente o tutor do pet pode adicionar esta medicação à lista.');
         }
 
         return $item;
@@ -57,6 +61,13 @@ final class PrescriptionItemPromotionController extends Controller
         // rascunho de prontuário.
         abort_if(! $prescription->isIssued(), 404);
 
-        abort_if(! $item->is_continuous_use, 422, 'Este item não foi marcado como uso contínuo pelo profissional.');
+        abort_if($prescription->isCanceled(), 422, 'Esta receita foi cancelada pelo profissional. A medicação não pode ser adicionada à lista.');
+
+        // Sem uso contínuo e sem número de dias, a medicação ficaria "em uso" para sempre.
+        abort_if(
+            ! $item->is_continuous_use && TreatmentDuration::days($item->duration_text) === null,
+            422,
+            'Este item não é de uso contínuo nem tem a duração em dias informada pelo profissional.'
+        );
     }
 }

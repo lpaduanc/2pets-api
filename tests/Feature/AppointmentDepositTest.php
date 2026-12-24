@@ -41,6 +41,9 @@ class AppointmentDepositTest extends TestCase
     {
         parent::setUp();
 
+        config(['services.mercadopago.access_token' => 'TEST-token']);
+        Http::preventStrayRequests();
+
         $this->tutor = User::factory()->tutor()->create();
         $this->professional = User::factory()->professional()->create();
         Professional::factory()->create(['user_id' => $this->professional->id]);
@@ -292,10 +295,7 @@ class AppointmentDepositTest extends TestCase
             'payload' => ['data' => ['id' => 'mp-webhook-1']],
         ]);
 
-        (new ProcessPaymentWebhook($webhook->id))->handle(
-            app(\App\Services\Payment\PaymentService::class),
-            app(\App\Services\Appointment\AppointmentDepositService::class),
-        );
+        app()->call([new ProcessPaymentWebhook($webhook->id), 'handle']);
 
         $this->assertSame('paid', $payment->fresh()->status);
         $this->assertSame(DepositStatus::PAID->value, $this->appointment->fresh()->deposit_status);

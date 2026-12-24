@@ -53,7 +53,7 @@ class LgpdController extends Controller
                 ->orderBy('occurred_at')
                 ->get()
                 ->toArray(),
-            'pets' => $user->pets()->with(['vaccinations', 'medications', 'dewormings'])->get()->toArray(),
+            'pets' => $user->pets()->with(['vaccinations', 'medications.doses', 'dewormings'])->get()->toArray(),
             'appointments' => $user->appointmentsAsClient()->get()->toArray(),
             'reviews' => $user->reviews()->get()->toArray(),
             'favorites' => $user->favorites()->get()->toArray(),
@@ -106,7 +106,7 @@ class LgpdController extends Controller
             // pedido de exclusão estourava `MassAssignmentException` (500). `delete()` é o
             // soft delete do `SoftDeletes`, que preenche `deleted_at`.
             $user->forceFill([
-                'name' => 'Usuario Removido',
+                'name' => 'Usuário Removido',
                 'email' => "deleted_{$user->id}@removed.2pets.com.br",
                 'phone' => null,
                 'cpf' => null,
@@ -125,7 +125,7 @@ class LgpdController extends Controller
 
             Log::info('LGPD: Account deleted', ['user_id' => $user->id]);
 
-            return response()->json(['message' => 'Conta excluida com sucesso. Seus dados foram anonimizados.']);
+            return response()->json(['message' => 'Conta excluída com sucesso. Seus dados foram anonimizados.']);
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('LGPD: Failed to delete account', ['user_id' => $user->id, 'error' => $e->getMessage()]);
@@ -162,7 +162,7 @@ class LgpdController extends Controller
         Log::info('LGPD: Consent updated', ['user_id' => $user->id, 'changes' => $validated]);
 
         return response()->json([
-            'message' => 'Preferencias atualizadas com sucesso',
+            'message' => 'Preferências atualizadas com sucesso',
             'consents' => $this->consentPayload($user->fresh()),
         ]);
     }

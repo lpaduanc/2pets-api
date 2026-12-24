@@ -110,18 +110,18 @@ class StoreAppointmentRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'client_id.required' => 'O cliente e obrigatorio.',
-            'client_id.exists' => 'Cliente nao encontrado.',
-            'pet_id.required' => 'O pet e obrigatorio.',
-            'pet_id.exists' => 'Pet nao encontrado.',
-            'appointment_date.required' => 'A data do agendamento e obrigatoria.',
+            'client_id.required' => 'O cliente é obrigatório.',
+            'client_id.exists' => 'Cliente não encontrado.',
+            'pet_id.required' => 'O pet é obrigatório.',
+            'pet_id.exists' => 'Pet não encontrado.',
+            'appointment_date.required' => 'A data do agendamento é obrigatória.',
             'appointment_date.after_or_equal' => 'A data do agendamento deve ser hoje ou no futuro.',
-            'appointment_time.required' => 'O horario e obrigatorio.',
-            'appointment_time.date_format' => 'O horario deve estar no formato HH:mm.',
-            'type.required' => 'O tipo de consulta e obrigatorio.',
-            'type.enum' => 'Tipo de consulta invalido.',
-            'duration.min' => 'A duracao minima e de 15 minutos.',
-            'price.min' => 'O preco deve ser um valor positivo.',
+            'appointment_time.required' => 'O horário é obrigatório.',
+            'appointment_time.date_format' => 'O horário deve estar no formato HH:mm.',
+            'type.required' => 'O tipo de consulta é obrigatório.',
+            'type.enum' => 'Tipo de consulta inválido.',
+            'duration.min' => 'A duração mínima é de 15 minutos.',
+            'price.min' => 'O preço deve ser um valor positivo.',
         ];
     }
 }

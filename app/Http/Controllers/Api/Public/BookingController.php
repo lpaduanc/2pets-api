@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Booking\BookAppointmentRequest;
 use App\Http\Requests\Booking\ShowAvailabilityDaysRequest;
 use App\Http\Requests\Booking\ShowAvailabilityRequest;
+use App\Models\Appointment;
 use App\Services\Booking\AvailabilityAggregationService;
 use App\Services\Booking\AvailabilityService;
 use App\Services\Booking\AvailableDaysCalculator;
@@ -16,6 +17,8 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 class BookingController extends Controller
 {
@@ -93,6 +96,8 @@ class BookingController extends Controller
 
     public function cancel(Request $request, int $id): JsonResponse
     {
+        $this->authorizeChange($request, $id);
+
         $validated = $request->validate([
             'reason' => 'required|string|max:500',
         ]);
@@ -114,6 +119,8 @@ class BookingController extends Controller
 
     public function reschedule(Request $request, int $id): JsonResponse
     {
+        $this->authorizeChange($request, $id);
+
         $validated = $request->validate([
             'appointment_date' => 'required|date|after_or_equal:'.\App\Support\BusinessClock::todayString(),
         ]);
@@ -136,16 +143,22 @@ class BookingController extends Controller
         }
     }
 
+    /** Fora dos `try` acima: lá dentro, o 403/404 viraria 422. */
+    private function authorizeChange(Request $request, int $id): void
+    {
+        Gate::forUser($request->user())->authorize('changeBooking', Appointment::findOrFail($id));
+    }
+
     public function joinWaitlist(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'professional_id' => 'required|exists:users,id',
             'service_id' => 'nullable|exists:services,id',
-            'pet_id' => 'nullable|exists:pets,id',
+            'pet_id' => ['nullable', 'integer', Rule::exists('pets', 'id')->where('user_id', $request->user()->id)->withoutTrashed()],
             'preferred_date' => 'required|date|after_or_equal:'.\App\Support\BusinessClock::todayString(),
             'preferred_time' => 'nullable|date_format:H:i',
             'notes' => 'nullable|string|max:500',
-        ]);
+        ], ['pet_id.exists' => 'Escolha um dos seus pets.']);
 
         $waitlist = $this->waitlistService->addToWaitlist(
             $validated['professional_id'],

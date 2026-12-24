@@ -82,8 +82,8 @@ final class RevenueReportService
 
     /**
      * `items` is a `json` array per invoice (`[{service_id, description,
-     * quantity, price}]`), not a related table — `json_array_elements`
-     * unnests it so the grouping happens in SQL.
+     * quantity, unit_price}]`; faturas antigas usam `price`), not a related table —
+     * `json_array_elements` unnests it so the grouping happens in SQL.
      */
     private function fetchByService(int $professionalId, Carbon $startDate, Carbon $endDate): array
     {
@@ -92,7 +92,7 @@ final class RevenueReportService
             ->selectRaw(
                 "item->>'description' AS name,
                  COALESCE(SUM(NULLIF(item->>'quantity', '')::numeric), 0) AS quantity,
-                 COALESCE(SUM(NULLIF(item->>'quantity', '')::numeric * NULLIF(item->>'price', '')::numeric), 0) AS revenue"
+                 COALESCE(SUM(NULLIF(item->>'quantity', '')::numeric * COALESCE(NULLIF(item->>'unit_price', ''), NULLIF(item->>'price', ''))::numeric), 0) AS revenue"
             )
             ->groupBy(DB::raw("item->>'description'"))
             ->orderByDesc('revenue')

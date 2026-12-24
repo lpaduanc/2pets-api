@@ -3,18 +3,33 @@
 namespace App\Services\Payment;
 
 use App\Contracts\PaymentGatewayInterface;
+use App\DataTransferObjects\Payment\GatewayPaymentSnapshot;
 use App\Enums\PaymentMethod;
+use App\Enums\PaymentStatus;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
 
 final class MercadoPagoService implements PaymentGatewayInterface
 {
-    private ?string $accessToken;
-    private string $apiUrl = 'https://api.mercadopago.com/v1';
+    private const API_URL = 'https://api.mercadopago.com/v1';
 
-    public function __construct()
+    private const TIMEOUT_SECONDS = 15;
+
+    private const CONNECT_TIMEOUT_SECONDS = 5;
+
+    public function __construct(
+        private readonly MercadoPagoPayload $payload,
+        private readonly MercadoPagoWebhookSignature $webhookSignature,
+    ) {}
+
+    public function isConfigured(): bool
     {
-        $this->accessToken = config('services.mercadopago.access_token');
+        return $this->accessToken() !== '';
     }
 
     public function createPayment(
@@ -24,185 +39,159 @@ final class MercadoPagoService implements PaymentGatewayInterface
         ?int $installments = 1,
         ?array $metadata = []
     ): array {
-        $payload = $this->buildPaymentPayload($amount, $method, $payerData, $installments, $metadata);
-
-        try {
-            $response = Http::withToken($this->accessToken)
-                ->post("{$this->apiUrl}/payments", $payload);
-
-            if (!$response->successful()) {
-                Log::error('Mercado Pago payment creation failed', [
-                    'response' => $response->json(),
-                    'status' => $response->status(),
-                ]);
-
-                throw new \Exception('Failed to create payment');
-            }
-
-            $data = $response->json();
-
-            return [
-                'success' => true,
-                'payment_id' => $data['id'],
-                'status' => $this->mapStatus($data['status']),
-                'qr_code' => $data['point_of_interaction']['transaction_data']['qr_code'] ?? null,
-                'qr_code_base64' => $data['point_of_interaction']['transaction_data']['qr_code_base64'] ?? null,
-                'ticket_url' => $data['transaction_details']['external_resource_url'] ?? null,
-                'response' => $data,
-            ];
-        } catch (\Exception $e) {
-            Log::error('Mercado Pago error', ['error' => $e->getMessage()]);
-
-            return [
-                'success' => false,
-                'error' => $e->getMessage(),
-            ];
+        if (! $this->isConfigured()) {
+            return ['success' => false, 'error' => 'not_configured'];
         }
+
+        $body = $this->payload->build($amount, $method, $payerData, $metadata ?? []);
+        $data = $this->send('criar cobrança', fn (): Response => $this->writeRequest()->post(self::API_URL.'/payments', $body));
+
+        if (! isset($data['id'])) {
+            return ['success' => false, 'error' => 'gateway_error'];
+        }
+
+        $transaction = $data['point_of_interaction']['transaction_data'] ?? [];
+
+        return [
+            'success' => true,
+            'payment_id' => (string) $data['id'],
+            'status' => ($this->mapStatus($data['status'] ?? null) ?? PaymentStatus::PENDING)->value,
+            'qr_code' => $transaction['qr_code'] ?? null,
+            'qr_code_base64' => $transaction['qr_code_base64'] ?? null,
+            // Pix: página do QR Code. Boleto: página do boleto, em outro campo da resposta.
+            'ticket_url' => $transaction['ticket_url'] ?? $data['transaction_details']['external_resource_url'] ?? null,
+            'expires_at' => isset($data['date_of_expiration'])
+                ? CarbonImmutable::parse($data['date_of_expiration'])->setTimezone(config('app.timezone'))
+                : ($metadata['expires_at'] ?? null),
+            'response' => $data,
+        ];
     }
 
-    public function getPaymentStatus(string $paymentId): string
+    public function fetchPayment(string $paymentId): ?GatewayPaymentSnapshot
     {
-        try {
-            $response = Http::withToken($this->accessToken)
-                ->get("{$this->apiUrl}/payments/{$paymentId}");
-
-            if (!$response->successful()) {
-                return 'unknown';
-            }
-
-            $data = $response->json();
-
-            return $this->mapStatus($data['status']);
-        } catch (\Exception $e) {
-            Log::error('Mercado Pago status check failed', ['error' => $e->getMessage()]);
-
-            return 'unknown';
+        if (! $this->isConfigured()) {
+            return null;
         }
+
+        $data = $this->send('consultar cobrança', fn (): Response => $this->request()->get($this->paymentUrl($paymentId)));
+        $status = $this->mapStatus($data['status'] ?? null);
+
+        if ($status === null) {
+            return null;
+        }
+
+        return new GatewayPaymentSnapshot(
+            $status,
+            isset($data['transaction_amount']) ? (string) $data['transaction_amount'] : null,
+            $data['external_reference'] ?? null,
+        );
+    }
+
+    public function cancelPayment(string $paymentId): bool
+    {
+        if (! $this->isConfigured()) {
+            return false;
+        }
+
+        $data = $this->send('cancelar cobrança', fn (): Response => $this->writeRequest()
+            ->put($this->paymentUrl($paymentId), ['status' => 'cancelled']));
+
+        return ($data['status'] ?? null) === 'cancelled';
     }
 
     public function refundPayment(string $paymentId, ?float $amount = null): bool
     {
-        try {
-            $payload = [];
-            if ($amount !== null) {
-                $payload['amount'] = $amount;
-            }
-
-            $response = Http::withToken($this->accessToken)
-                ->post("{$this->apiUrl}/payments/{$paymentId}/refunds", $payload);
-
-            return $response->successful();
-        } catch (\Exception $e) {
-            Log::error('Mercado Pago refund failed', ['error' => $e->getMessage()]);
-
+        if (! $this->isConfigured()) {
             return false;
         }
+
+        // Objeto, e não lista: `[]` viraria um corpo JSON inválido para "reembolso total".
+        $body = $amount === null ? new \stdClass : ['amount' => $amount];
+
+        return $this->send('reembolsar', fn (): Response => $this->writeRequest()
+            ->withBody((string) json_encode($body))
+            ->post($this->paymentUrl($paymentId).'/refunds')) !== null;
     }
 
-    public function verifyWebhookSignature(string $payload, string $signature): bool
+    public function verifyWebhookSignature(string $signature, ?string $dataId, ?string $requestId): bool
     {
-        $webhookSecret = config('services.mercadopago.webhook_secret', '');
-
-        if (empty($webhookSecret)) {
-            Log::warning('MercadoPagoService: webhook_secret not configured, skipping verification');
-            return true;
-        }
-
-        if (empty($signature)) {
-            Log::warning('MercadoPagoService: empty signature header');
-            return false;
-        }
-
-        // Mercado Pago x-signature format: "ts=TIMESTAMP,v1=HASH"
-        $parts = [];
-        foreach (explode(',', $signature) as $part) {
-            $kv = explode('=', $part, 2);
-            if (count($kv) === 2) {
-                $parts[trim($kv[0])] = trim($kv[1]);
-            }
-        }
-
-        $timestamp = $parts['ts'] ?? '';
-        $receivedHash = $parts['v1'] ?? '';
-
-        if (empty($timestamp) || empty($receivedHash)) {
-            Log::warning('MercadoPagoService: malformed signature header', ['signature' => $signature]);
-            return false;
-        }
-
-        // Build the signed template: "id:{data_id};request-id:{x-request-id};ts:{ts};"
-        $dataId = json_decode($payload, true)['data']['id'] ?? '';
-        $manifest = "id:{$dataId};request-id:;ts:{$timestamp};";
-        $expectedHash = hash_hmac('sha256', $manifest, $webhookSecret);
-
-        if (!hash_equals($expectedHash, $receivedHash)) {
-            Log::warning('MercadoPagoService: webhook signature mismatch');
-            return false;
-        }
-
-        return true;
+        return $this->webhookSignature->isValid($signature, $dataId, $requestId);
     }
 
     public function parseWebhookPayload(array $payload): array
     {
+        $paymentId = data_get($payload, 'data.id');
+
         return [
-            'payment_id' => $payload['data']['id'] ?? null,
-            'event_type' => $payload['type'] ?? null,
-            'status' => isset($payload['data']) ? $this->mapStatus($payload['data']['status'] ?? '') : 'unknown',
+            'payment_id' => is_scalar($paymentId) ? (string) $paymentId : null,
+            'event_type' => is_string($payload['type'] ?? null) ? $payload['type'] : null,
         ];
     }
 
-    private function buildPaymentPayload(
-        float $amount,
-        PaymentMethod $method,
-        array $payerData,
-        int $installments,
-        array $metadata
-    ): array {
-        $payload = [
-            'transaction_amount' => $amount,
-            'description' => $metadata['description'] ?? 'Pagamento 2Pets',
-            'payment_method_id' => $this->getPaymentMethodId($method),
-            'payer' => [
-                'email' => $payerData['email'],
-                'first_name' => $payerData['name'] ?? '',
-                'identification' => [
-                    'type' => 'CPF',
-                    'number' => $payerData['document'] ?? '',
-                ],
-            ],
-        ];
+    /**
+     * Resposta do gateway, ou `null` se ele recusou ou não respondeu. O log leva só status e
+     * código do erro: a resposta inteira tem documento e e-mail do pagador.
+     *
+     * @param  callable(): Response  $call
+     * @return array<string, mixed>|null
+     */
+    private function send(string $action, callable $call): ?array
+    {
+        try {
+            $response = $call();
+        } catch (Throwable $exception) {
+            Log::error("Mercado Pago: sem resposta ao {$action}", ['error' => $exception->getMessage()]);
 
-        if ($method === PaymentMethod::CREDIT_CARD && $installments > 1) {
-            $payload['installments'] = $installments;
+            return null;
         }
 
-        if (isset($metadata['external_reference'])) {
-            $payload['external_reference'] = $metadata['external_reference'];
+        if ($response->successful()) {
+            return $response->json() ?? [];
         }
 
-        return $payload;
+        Log::error("Mercado Pago: recusa ao {$action}", [
+            'status' => $response->status(),
+            'message' => $response->json('message'),
+            'cause' => $response->json('cause.*.code'),
+        ]);
+
+        return null;
     }
 
-    private function getPaymentMethodId(PaymentMethod $method): string
+    private function request(): PendingRequest
     {
-        return match ($method) {
-            PaymentMethod::PIX => 'pix',
-            PaymentMethod::BOLETO => 'bolbradesco',
-            PaymentMethod::CREDIT_CARD => 'visa', // Will be dynamic based on card
-            PaymentMethod::DEBIT_CARD => 'debvisa',
-        };
+        return Http::withToken($this->accessToken())
+            ->acceptJson()
+            ->connectTimeout(self::CONNECT_TIMEOUT_SECONDS)
+            ->timeout(self::TIMEOUT_SECONDS);
     }
 
-    private function mapStatus(string $mpStatus): string
+    /** Toda escrita leva uma chave nova: o reaproveitamento de cobrança é decidido por nós. */
+    private function writeRequest(): PendingRequest
     {
-        return match ($mpStatus) {
-            'approved' => 'paid',
-            'pending', 'in_process' => 'processing',
-            'rejected', 'cancelled' => 'failed',
-            'refunded' => 'refunded',
-            default => 'pending',
+        return $this->request()->withHeaders(['X-Idempotency-Key' => (string) Str::uuid()]);
+    }
+
+    private function paymentUrl(string $paymentId): string
+    {
+        return self::API_URL.'/payments/'.rawurlencode($paymentId);
+    }
+
+    private function accessToken(): string
+    {
+        return (string) config('services.mercadopago.access_token');
+    }
+
+    private function mapStatus(?string $status): ?PaymentStatus
+    {
+        return match ($status) {
+            'approved' => PaymentStatus::PAID,
+            'pending' => PaymentStatus::PENDING,
+            'in_process', 'authorized', 'in_mediation' => PaymentStatus::PROCESSING,
+            'rejected' => PaymentStatus::FAILED,
+            'cancelled' => PaymentStatus::CANCELLED,
+            'refunded', 'charged_back' => PaymentStatus::REFUNDED,
+            default => null,
         };
     }
 }
-

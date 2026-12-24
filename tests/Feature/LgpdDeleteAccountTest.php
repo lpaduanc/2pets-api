@@ -39,7 +39,7 @@ class LgpdDeleteAccountTest extends TestCase
         $this->assertSoftDeleted('users', ['id' => $tutor->id]);
 
         $raw = \Illuminate\Support\Facades\DB::table('users')->where('id', $tutor->id)->first();
-        $this->assertSame('Usuario Removido', $raw->name);
+        $this->assertSame('Usuário Removido', $raw->name);
         $this->assertStringContainsString('deleted_', $raw->email);
         $this->assertNull($raw->cpf);
     }

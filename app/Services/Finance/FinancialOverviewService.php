@@ -62,9 +62,13 @@ final class FinancialOverviewService
         $saleReceived = round((float) $receipts->sum('amount'), 2);
         $byItemType = $this->receivedByItemType($receipts);
 
-        $pendingInvoices = $this->invoiceQuery($user)->where('status', InvoiceStatus::PENDING->value)->get(['id', 'total', 'due_date', 'status']);
+        $pendingInvoices = $this->invoiceQuery($user)->where('status', InvoiceStatus::PENDING->value)
+            ->with('payments:id,invoice_id,status,amount')->get(['id', 'total', 'due_date', 'status']);
         $overdueInvoices = $pendingInvoices->filter(fn (Invoice $invoice): bool => $invoice->isOverdue());
         $openInvoices = $pendingInvoices->reject(fn (Invoice $invoice): bool => $invoice->isOverdue());
+
+        // Saldo, e não total: adiantamento e sinal já pagos não são mais dívida do cliente.
+        $openInvoicesDue = $this->balanceDue($openInvoices);
 
         $openSales = $this->openSalesQuery($user)->get(['id', 'total', 'paid_amount']);
         $openSalesDue = round((float) $openSales->sum(fn (Sale $sale): float => $sale->amountDue()), 2);
@@ -84,15 +88,15 @@ final class FinancialOverviewService
                 'by_payment_method' => $this->receivedByPaymentMethod($receipts, $paidInvoices),
             ],
             'pending' => [
-                'total' => round((float) $openInvoices->sum('total') + $openSalesDue, 2),
+                'total' => round($openInvoicesDue + $openSalesDue, 2),
                 'count' => $openInvoices->count() + $openSales->count(),
-                'invoices' => round((float) $openInvoices->sum('total'), 2),
+                'invoices' => $openInvoicesDue,
                 'invoices_count' => $openInvoices->count(),
                 'sales' => $openSalesDue,
                 'sales_count' => $openSales->count(),
             ],
             'overdue' => [
-                'total' => round((float) $overdueInvoices->sum('total'), 2),
+                'total' => $this->balanceDue($overdueInvoices),
                 'count' => $overdueInvoices->count(),
             ],
         ];
@@ -119,7 +123,7 @@ final class FinancialOverviewService
 
         if ($invoiceQuery !== null) {
             $rows = $rows->concat(
-                $invoiceQuery->with(['client:id,name', 'appointment.pet:id,name'])
+                $invoiceQuery->with(['client:id,name', 'appointment.pet:id,name', 'payments:id,invoice_id,status,amount'])
                     ->orderByDesc('issue_date')->orderByDesc('id')
                     ->limit($window)->get()
                     ->map(fn (Invoice $invoice): array => $this->invoiceRow($invoice))
@@ -163,6 +167,12 @@ final class FinancialOverviewService
     }
 
     // ------------------------------------------------------------------
+
+    /** @param  Collection<int, Invoice>  $invoices */
+    private function balanceDue(Collection $invoices): float
+    {
+        return Money::sum($invoices->map(fn (Invoice $invoice): float => $invoice->balanceDue()))->toFloat();
+    }
 
     private function invoiceQuery(User $user): Builder
     {

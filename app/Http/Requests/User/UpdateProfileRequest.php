@@ -153,7 +153,7 @@ class UpdateProfileRequest extends FormRequest
                 ->exists();
 
             if ($cpfBelongsToAnotherUser) {
-                $fail('Este CPF ja esta cadastrado.');
+                $fail('Este CPF já está cadastrado.');
             }
         };
     }
@@ -172,7 +172,7 @@ class UpdateProfileRequest extends FormRequest
                 ->exists();
 
             if ($cnpjBelongsToAnother) {
-                $fail('Este CNPJ ja esta cadastrado.');
+                $fail('Este CNPJ já está cadastrado.');
             }
         };
     }
@@ -353,17 +353,17 @@ class UpdateProfileRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'email.unique' => 'Este e-mail ja esta em uso.',
+            'email.unique' => 'Este e-mail já está em uso.',
             'birth_date.before' => 'A data de nascimento deve ser no passado.',
-            'gender.in' => 'Genero invalido.',
+            'gender.in' => 'Gênero inválido.',
             'new_password.min' => 'A nova senha deve ter pelo menos 8 caracteres.',
-            'new_password.confirmed' => 'A confirmacao da nova senha nao confere.',
+            'new_password.confirmed' => 'A confirmação da nova senha não confere.',
             'new_password.required_with' => 'Informe a nova senha para trocar a senha.',
             'current_password.required_with' => 'Informe a senha atual para trocar a senha.',
-            'professional.technical_responsible_id.exists' => 'Responsavel tecnico invalido.',
-            'professional.technical_responsible_name.required' => 'Informe o nome do responsavel tecnico.',
-            'professional.technical_responsible_crmv.required' => 'Informe o CRMV do responsavel tecnico.',
-            'professional.technical_responsible_crmv_state.required' => 'Informe a UF do CRMV do responsavel tecnico.',
+            'professional.technical_responsible_id.exists' => 'Responsável técnico inválido.',
+            'professional.technical_responsible_name.required' => 'Informe o nome do responsável técnico.',
+            'professional.technical_responsible_crmv.required' => 'Informe o CRMV do responsável técnico.',
+            'professional.technical_responsible_crmv_state.required' => 'Informe a UF do CRMV do responsável técnico.',
             'professional.technical_responsible_crmv_state.size' => 'A UF do CRMV deve ter 2 letras.',
             ...$this->professionalCapabilityPatchMessages(),
         ];

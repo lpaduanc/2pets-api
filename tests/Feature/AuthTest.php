@@ -166,7 +166,7 @@ class AuthTest extends TestCase
             ->assertJsonValidationErrors(['email'])
             ->assertJsonPath('duplicate.fields', ['email'])
             ->assertJsonPath('duplicate.action', 'login')
-            ->assertJsonFragment(['email' => ['Este e-mail ja esta cadastrado.']]);
+            ->assertJsonFragment(['email' => ['Este e-mail já está cadastrado.']]);
     }
 
     // ---------------------------------------------------------------

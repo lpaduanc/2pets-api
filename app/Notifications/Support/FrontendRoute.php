@@ -3,6 +3,7 @@
 namespace App\Notifications\Support;
 
 use App\Models\User;
+use App\Support\Appointment\RebookingTarget;
 
 /**
  * Centralized frontend deep-link paths used by notification `action_url` (in-app) and
@@ -95,6 +96,18 @@ final class FrontendRoute
         return "/cotacao/{$plainToken}";
     }
 
+    /** Página de agendamento já preenchida — mesmos parâmetros de `rebookingRoute()` no app do tutor. */
+    public static function tutorRebooking(RebookingTarget $target): string
+    {
+        $query = http_build_query(array_filter([
+            'service' => $target->serviceKey,
+            'pet' => $target->petId,
+            'with' => $target->attendantId,
+        ]), encoding_type: PHP_QUERY_RFC3986);
+
+        return "/tutor/agendar/{$target->professionalId}".($query === '' ? '' : "?{$query}");
+    }
+
     public static function tutorPetAuthorizedVets(int $petId): string
     {
         return "/tutor/pets/{$petId}/authorized-vets";
@@ -110,6 +123,12 @@ final class FrontendRoute
     public static function tutorPetHealth(int $petId): string
     {
         return "/tutor/pets/{$petId}/health";
+    }
+
+    /** Seção de medicações dentro da aba "Saúde" — destino do aviso de dose. */
+    public static function tutorPetMedications(int $petId): string
+    {
+        return self::tutorPetHealth($petId).'#medications';
     }
 
     /**

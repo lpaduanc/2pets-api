@@ -2,7 +2,6 @@
 
 namespace App\Notifications;
 
-use App\Notifications\Support\FrontendRoute;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -17,9 +16,13 @@ class VaccineOverdueNotification extends Notification
         private readonly string $dueDate
     ) {}
 
+    /**
+     * Só e-mail: o aviso in-app e o push saem por `NotificationService::sendNotification()`,
+     * que recebe esta classe em `$mail`. Declarar `database` aqui duplicaria os dois.
+     */
     public function via($notifiable): array
     {
-        return ['mail', 'database'];
+        return ['mail'];
     }
 
     public function toMail($notifiable): MailMessage
@@ -31,15 +34,5 @@ class VaccineOverdueNotification extends Notification
                 'vaccineName' => $this->vaccineName,
                 'dueDate' => $this->dueDate,
             ]);
-    }
-
-    public function toArray($notifiable): array
-    {
-        return [
-            'type' => 'vaccine_overdue',
-            'title' => "URGENTE: Vacina de {$this->petName} vencida!",
-            'message' => "A vacina {$this->vaccineName} esta vencida desde {$this->dueDate}.",
-            'action_url' => FrontendRoute::TUTOR_HEALTH,
-        ];
     }
 }

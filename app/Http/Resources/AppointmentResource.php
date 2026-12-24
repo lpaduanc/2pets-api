@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Enums\AppointmentStatus;
 use App\Enums\DepositStatus;
 use App\Models\Invoice;
+use App\Support\Appointment\RebookingTarget;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -73,6 +74,15 @@ class AppointmentResource extends JsonResource
             'status_label' => $this->getStatusLabel(),
             'type_label' => $this->getTypeLabel(),
 
+            // Serviço agendado pelo tutor (`service_id`) — `null` se o serviço foi excluído.
+            'service_name' => $this->whenLoaded('service', fn (): ?string => $this->service?->name),
+            // "Agendar de novo" (app do tutor): só sai quando as rotas do tutor carregam
+            // `service` e `organization.owner`.
+            'rebooking' => $this->when(
+                $this->relationLoaded('service') && $this->relationLoaded('organization'),
+                fn (): ?array => RebookingTarget::for($this->resource)?->toArray(),
+            ),
+
             // Relationships (only when loaded)
             'client' => new UserResource($this->whenLoaded('client')),
             'professional' => new UserResource($this->whenLoaded('professional')),
@@ -87,6 +97,10 @@ class AppointmentResource extends JsonResource
             // para QUALQUER tipo de agendamento, inclusive `grooming` (não tem MedicalRecord,
             // mas tem fatura igual). `null` até haver serviço/cobrança lançada (invariante 11).
             'invoice_id' => $this->whenLoaded('invoice', fn (?Invoice $invoice): ?int => $invoice?->id, null),
+            'invoice' => $this->when(
+                $this->hasTutorInvoice($request),
+                fn (): ?TutorInvoiceSummaryResource => $this->invoice === null ? null : new TutorInvoiceSummaryResource($this->invoice),
+            ),
             // PLANO 3.7: leva e traz (só quando carregado).
             'transport' => $this->whenLoaded('transport', fn () => $this->transport === null ? null : [
                 'id' => $this->transport->id,
@@ -109,6 +123,17 @@ class AppointmentResource extends JsonResource
     }
 
     /**
+     * Resumo da fatura só na leitura do próprio tutor com `TutorAppointmentRelations`; as rotas do
+     * profissional carregam só `invoice:id,appointment_id` e continuam sem a chave.
+     */
+    private function hasTutorInvoice(Request $request): bool
+    {
+        return $this->client_id === $request->user()?->id
+            && $this->relationLoaded('invoice')
+            && ($this->invoice === null || $this->invoice->relationLoaded('payments'));
+    }
+
+    /**
      * `AppointmentStatus` é a fonte única dos rótulos — status desconhecido (dado legado ou
      * inconsistente) ainda assim mostra algo em vez de quebrar a resposta.
      */
@@ -123,9 +148,9 @@ class AppointmentResource extends JsonResource
         return match ($this->type) {
             'consultation' => 'Consulta',
             'surgery' => 'Cirurgia',
-            'vaccination' => 'Vacinacao',
+            'vaccination' => 'Vacinação',
             'exam' => 'Exame',
-            'emergency' => 'Emergencia',
+            'emergency' => 'Emergência',
             'grooming' => 'Banho e Tosa',
             'checkup' => 'Check-up',
             'hospitalization' => 'Internação',

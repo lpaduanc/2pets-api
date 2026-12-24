@@ -34,7 +34,7 @@ class WelcomeNotification extends Notification
         return [
             'type' => 'welcome',
             'title' => 'Bem-vindo ao 2pets!',
-            'message' => "Ola {$this->userName}, sua conta foi criada com sucesso!",
+            'message' => "Olá {$this->userName}, sua conta foi criada com sucesso!",
             'action_url' => FrontendRoute::TUTOR_PETS_ADD,
         ];
     }

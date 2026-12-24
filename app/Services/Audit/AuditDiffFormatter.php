@@ -2,6 +2,7 @@
 
 namespace App\Services\Audit;
 
+use App\Support\Audit\AuditFieldLabels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
@@ -17,30 +18,6 @@ use Illuminate\Support\Str;
  */
 class AuditDiffFormatter
 {
-    /**
-     * @var array<string, string>
-     */
-    private const FIELD_LABELS = [
-        'name' => 'Nome',
-        'status' => 'Status',
-        'notes' => 'Observações',
-        'weight' => 'Peso',
-        'weight_kg' => 'Peso',
-        'price' => 'Preço',
-        'total' => 'Total',
-        'amount' => 'Valor',
-        'amount_cents' => 'Valor',
-        'active' => 'Ativo',
-        'is_active' => 'Ativo',
-        'email' => 'E-mail',
-        'phone' => 'Telefone',
-        'role' => 'Cargo',
-        'organization_id' => 'Organização',
-        'user_id' => 'Usuário',
-        'cnpj' => 'CNPJ',
-        'business_name' => 'Razão social',
-    ];
-
     /**
      * Nunca exibido, mesmo que apareça em `properties` por engano de um model novo.
      *
@@ -91,7 +68,7 @@ class AuditDiffFormatter
      */
     private function formatRow(string $field, mixed $oldValue, mixed $newValue): array
     {
-        $label = self::FIELD_LABELS[$field] ?? Str::headline(str_replace('_', ' ', $field));
+        $label = AuditFieldLabels::labelFor($field) ?? Str::headline(str_replace('_', ' ', $field));
         $oldFormatted = $this->formatValue($field, $oldValue);
         $newFormatted = $this->formatValue($field, $newValue);
 

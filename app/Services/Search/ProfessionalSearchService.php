@@ -35,6 +35,7 @@ final class ProfessionalSearchService
         private readonly ProfessionalTextSearchQuery $professionalTextSearchQuery,
         private readonly ProfessionalAttributeFilter $professionalAttributeFilter,
         private readonly ServiceRadiusFilter $serviceRadiusFilter,
+        private readonly HomeServiceCondition $homeServiceCondition,
     ) {}
 
     /**
@@ -365,6 +366,10 @@ final class ProfessionalSearchService
 
         if ($filters->species !== []) {
             $conditions[] = $this->professionalAttributeFilter->speciesCondition($filters->species);
+        }
+
+        if ($filters->homeService) {
+            $conditions[] = $this->homeServiceCondition->build();
         }
 
         return $conditions;

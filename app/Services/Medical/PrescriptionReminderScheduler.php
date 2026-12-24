@@ -104,9 +104,8 @@ final class PrescriptionReminderScheduler
 
     private function description(PrescriptionItem $item): string
     {
-        $dose = $item->dose_value !== null && $item->dose_unit !== null
-            ? "{$item->dose_value} {$item->dose_unit} de "
-            : '';
+        $doseLabel = $item->doseLabel();
+        $dose = $doseLabel === null ? '' : "{$doseLabel} de ";
 
         return "Administrar {$dose}{$item->displayName()}.";
     }

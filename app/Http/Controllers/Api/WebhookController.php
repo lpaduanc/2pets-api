@@ -6,6 +6,7 @@ use App\Contracts\PaymentGatewayInterface;
 use App\Http\Controllers\Controller;
 use App\Jobs\ProcessPaymentWebhook;
 use App\Models\PaymentWebhook;
+use App\Services\Payment\StripeWebhookSignature;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -13,35 +14,19 @@ use Illuminate\Support\Facades\Log;
 class WebhookController extends Controller
 {
     public function __construct(
-        private readonly PaymentGatewayInterface $gateway
+        private readonly PaymentGatewayInterface $gateway,
+        private readonly StripeWebhookSignature $stripeSignature,
     ) {}
 
     public function stripe(Request $request): JsonResponse
     {
-        $payload = $request->getContent();
-        $sigHeader = $request->header('Stripe-Signature', '');
+        if (! $this->stripeSignature->isValid((string) $request->header('Stripe-Signature'), $request->getContent())) {
+            Log::warning('Stripe: webhook com assinatura ausente ou inválida');
 
-        Log::info('Stripe webhook received');
-
-        // Verify Stripe signature
-        $webhookSecret = config('services.stripe.webhook_secret');
-        if ($webhookSecret && $sigHeader) {
-            try {
-                // If stripe/stripe-php is installed, use it for verification
-                if (class_exists(\Stripe\Webhook::class)) {
-                    $event = \Stripe\Webhook::constructEvent($payload, $sigHeader, $webhookSecret);
-                    $eventData = $event->toArray();
-                } else {
-                    $eventData = json_decode($payload, true);
-                }
-            } catch (\Exception $e) {
-                Log::warning('Stripe webhook signature verification failed', ['error' => $e->getMessage()]);
-
-                return response()->json(['error' => 'Invalid signature'], 400);
-            }
-        } else {
-            $eventData = json_decode($payload, true);
+            return response()->json(['error' => 'Invalid signature'], 400);
         }
+
+        $eventData = $request->json()->all();
 
         $webhook = PaymentWebhook::create([
             'gateway' => 'stripe',
@@ -55,34 +40,45 @@ class WebhookController extends Controller
         return response()->json(['success' => true]);
     }
 
+    /**
+     * O corpo não decide nada: só diz qual pagamento reconsultar no gateway
+     * (`GatewayPaymentSynchronizer`).
+     */
     public function mercadopago(Request $request): JsonResponse
     {
-        $payload = $request->all();
+        // O PHP troca o ponto de `?data.id=` por `_`.
+        $signedId = $this->stringOrNull($request->query('data_id'));
 
-        Log::info('Mercado Pago webhook received', ['payload' => $payload]);
+        if (! $this->gateway->verifyWebhookSignature((string) $request->header('x-signature'), $signedId, $request->header('x-request-id'))) {
+            Log::warning('Mercado Pago: webhook com assinatura ausente ou inválida', ['gateway_payment_id' => $signedId]);
 
-        // Verify signature (if configured)
-        $signature = $request->header('x-signature', '');
-        if ($signature && ! $this->gateway->verifyWebhookSignature(json_encode($payload), $signature)) {
-            Log::warning('Invalid webhook signature');
-
-            return response()->json(['error' => 'Invalid signature'], 400);
+            return response()->json(['error' => 'Invalid signature'], 401);
         }
 
-        // Parse webhook data
+        $payload = $request->all();
         $parsed = $this->gateway->parseWebhookPayload($payload);
 
-        // Store webhook for processing
         $webhook = PaymentWebhook::create([
             'gateway' => 'mercadopago',
             'event_type' => $parsed['event_type'] ?? 'unknown',
-            'gateway_payment_id' => $parsed['payment_id'] ?? null,
+            // O id da URL é o que a assinatura cobre.
+            'gateway_payment_id' => $signedId ?? $parsed['payment_id'],
             'payload' => $payload,
         ]);
 
-        // Dispatch job to process webhook
+        Log::info('Mercado Pago: webhook recebido', [
+            'webhook_id' => $webhook->id,
+            'event_type' => $webhook->event_type,
+            'gateway_payment_id' => $webhook->gateway_payment_id,
+        ]);
+
         ProcessPaymentWebhook::dispatch($webhook->id);
 
         return response()->json(['success' => true]);
+    }
+
+    private function stringOrNull(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? $value : null;
     }
 }

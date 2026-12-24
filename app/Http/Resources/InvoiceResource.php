@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\Payment\OnlinePaymentOptions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -34,6 +35,8 @@ class InvoiceResource extends JsonResource
             'credit_balance' => $this->resource->creditBalance(),
             'status' => $this->status,
             'is_overdue' => $this->resource->isOverdue(),
+            // Só para quem paga; as telas do profissional recebem `null`.
+            'online_payment' => $this->onlinePayment($request),
             'payment_method' => $this->payment_method,
             'payment_date' => $this->payment_date?->toDateString(),
             'payment_channel' => $this->payment_channel,
@@ -51,5 +54,15 @@ class InvoiceResource extends JsonResource
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];
+    }
+
+    /** @return array{available: bool, methods: list<string>, reason: ?string}|null */
+    private function onlinePayment(Request $request): ?array
+    {
+        $reader = $request->user();
+
+        return $reader !== null && $this->client_id === $reader->id
+            ? app(OnlinePaymentOptions::class)->describe($this->resource, $reader)
+            : null;
     }
 }

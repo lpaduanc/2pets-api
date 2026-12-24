@@ -36,7 +36,7 @@ class PaymentFailedNotification extends Notification
         return [
             'type' => 'payment_failed',
             'title' => 'Falha no pagamento',
-            'message' => 'Nao foi possivel processar o pagamento de R$ '.number_format($this->amount, 2, ',', '.').'.',
+            'message' => 'Não foi possível processar o pagamento de R$ '.number_format($this->amount, 2, ',', '.').'.',
             'action_url' => FrontendRoute::TUTOR_WALLET,
         ];
     }

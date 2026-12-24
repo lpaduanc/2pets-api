@@ -2,17 +2,16 @@
 
 namespace App\Jobs;
 
-use App\Enums\PaymentPurpose;
 use App\Models\Payment;
 use App\Models\PaymentWebhook;
-use App\Services\Appointment\AppointmentDepositService;
-use App\Services\Payment\PaymentService;
+use App\Services\Payment\GatewayPaymentSynchronizer;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 class ProcessPaymentWebhook implements ShouldQueue
 {
@@ -26,7 +25,7 @@ class ProcessPaymentWebhook implements ShouldQueue
         private readonly int $webhookId
     ) {}
 
-    public function handle(PaymentService $paymentService, AppointmentDepositService $depositService): void
+    public function handle(GatewayPaymentSynchronizer $synchronizer): void
     {
         $webhook = PaymentWebhook::findOrFail($this->webhookId);
 
@@ -54,12 +53,10 @@ class ProcessPaymentWebhook implements ShouldQueue
                 return;
             }
 
-            // Fase 6: sinal de agendamento não tem fatura — nunca passa pelo caminho de
-            // `PaymentService`, que assume `$payment->invoice` existente.
-            if ($payment->purpose === PaymentPurpose::DEPOSIT->value) {
-                $depositService->syncStatusFromGateway($payment);
-            } else {
-                $paymentService->updatePaymentStatus($payment);
+            // Só falta de resposta vale nova tentativa; pagamento que não cabe na fatura já foi
+            // registrado e avisado no log.
+            if (! $synchronizer->sync($payment)) {
+                throw new RuntimeException('Gateway não respondeu à consulta do pagamento');
             }
 
             $webhook->update([

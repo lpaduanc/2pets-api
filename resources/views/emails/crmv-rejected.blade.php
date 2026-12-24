@@ -1,9 +1,9 @@
 @extends('emails.layout')
-@section('title', 'CRMV Nao Verificado')
+@section('title', 'CRMV Não Verificado')
 @section('content')
-    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Verificacao de CRMV</h1>
+    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Verificação de CRMV</h1>
     <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 16px 0;">
-        Dr(a). {{ $professionalName }}, nao foi possivel verificar seu CRMV {{ $crmvNumber }}.
+        Dr(a). {{ $professionalName }}, não foi possível verificar seu CRMV {{ $crmvNumber }}.
     </p>
     <div style="background-color: #FFF3F3; border-left: 4px solid #FF6B6B; border-radius: 4px; padding: 16px; margin-bottom: 24px;">
         <p style="color: #333; font-size: 14px; margin: 0;">
@@ -11,7 +11,7 @@
         </p>
     </div>
     <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 24px 0;">
-        Por favor, verifique o documento enviado e tente novamente. Certifique-se de que a imagem esta legivel e que os dados conferem.
+        Por favor, verifique o documento enviado e tente novamente. Certifique-se de que a imagem está legível e que os dados conferem.
     </p>
     <table cellpadding="0" cellspacing="0" style="margin: 0 auto;">
         <tr>

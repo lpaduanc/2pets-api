@@ -25,7 +25,7 @@ class ReviewPublishedNotification extends Notification
     public function toMail($notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject("Nova avaliacao: {$this->rating} estrelas - 2pets")
+            ->subject("Nova avaliação: {$this->rating} estrelas - 2pets")
             ->view('emails.review-published', [
                 'tutorName' => $this->tutorName,
                 'rating' => $this->rating,
@@ -38,8 +38,8 @@ class ReviewPublishedNotification extends Notification
     {
         return [
             'type' => 'review_published',
-            'title' => 'Nova avaliacao recebida!',
-            'message' => "{$this->tutorName} avaliou voce com {$this->rating} estrelas.",
+            'title' => 'Nova avaliação recebida!',
+            'message' => "{$this->tutorName} avaliou você com {$this->rating} estrelas.",
             'action_url' => $this->professionalProfileUrl,
         ];
     }

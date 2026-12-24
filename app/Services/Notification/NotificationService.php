@@ -142,6 +142,8 @@ final class NotificationService
                 NotificationChannel::PUSH,
             ],
             NotificationType::NEW_MESSAGE,
+            NotificationType::GROOMING_DUE,
+            NotificationType::MEDICATION_REMINDER,
             NotificationType::LOST_PET_ALERT_NEARBY => [
                 NotificationChannel::PUSH,
             ],

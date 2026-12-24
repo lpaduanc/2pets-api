@@ -30,7 +30,7 @@
                         <td align="center" style="padding: 24px 0; color: #999; font-size: 12px; line-height: 1.6;">
                             <p style="margin: 0 0 8px 0;">&copy; {{ date('Y') }} 2pets - Plataforma Digital do Mundo Pet</p>
                             <p style="margin: 0;">
-                                <a href="{{ config('app.url') }}/privacy" style="color: #6C63FF; text-decoration: none;">Politica de Privacidade</a>
+                                <a href="{{ config('app.url') }}/privacy" style="color: #6C63FF; text-decoration: none;">Política de Privacidade</a>
                                 &nbsp;&middot;&nbsp;
                                 <a href="{{ config('app.url') }}/terms" style="color: #6C63FF; text-decoration: none;">Termos de Uso</a>
                             </p>

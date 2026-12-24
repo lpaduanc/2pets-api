@@ -56,9 +56,9 @@ class MarketingUnsubscribeController extends Controller
     private function confirmationMessageFor(string $channel): string
     {
         return match ($channel) {
-            'sms' => 'Voce nao vai mais receber SMS promocional do 2pets.',
-            'whatsapp' => 'Voce nao vai mais receber mensagem promocional do 2pets no WhatsApp.',
-            default => 'Voce nao vai mais receber e-mails de oferta do 2pets.',
+            'sms' => 'Você não vai mais receber SMS promocional do 2pets.',
+            'whatsapp' => 'Você não vai mais receber mensagem promocional do 2pets no WhatsApp.',
+            default => 'Você não vai mais receber e-mails de oferta do 2pets.',
         };
     }
 }

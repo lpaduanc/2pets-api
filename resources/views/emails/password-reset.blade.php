@@ -1,10 +1,10 @@
 @extends('emails.layout')
-@section('title', 'Redefinicao de Senha')
+@section('title', 'Redefinição de Senha')
 @section('content')
-    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Redefinicao de Senha</h1>
-    <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 8px 0;">Ola, {{ $userName }}!</p>
+    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Redefinição de Senha</h1>
+    <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 8px 0;">Olá, {{ $userName }}!</p>
     <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 24px 0;">
-        Voce solicitou a redefinicao de senha da sua conta no 2pets. Clique no botao abaixo para criar uma nova senha.
+        Você solicitou a redefinição de senha da sua conta no 2pets. Clique no botão abaixo para criar uma nova senha.
     </p>
     <table cellpadding="0" cellspacing="0" style="margin: 0 auto;">
         <tr>
@@ -16,6 +16,6 @@
         </tr>
     </table>
     <p style="color: #999; font-size: 13px; margin: 24px 0 0 0; text-align: center;">
-        Este link expira em 1 hora. Se voce nao solicitou esta redefinicao, ignore este email.
+        Este link expira em 1 hora. Se você não solicitou esta redefinição, ignore este email.
     </p>
 @endsection

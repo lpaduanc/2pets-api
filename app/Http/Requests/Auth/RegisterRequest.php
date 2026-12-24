@@ -76,15 +76,15 @@ class RegisterRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'name.required' => 'O nome e obrigatorio.',
-            'email.required' => 'O e-mail e obrigatorio.',
-            'email.unique' => 'Este e-mail ja esta cadastrado.',
-            'phone.required' => 'O telefone e obrigatorio.',
-            'user_type.required' => 'O tipo de usuario e obrigatorio.',
-            'user_type.in' => 'Tipo de usuario invalido.',
-            'password.required' => 'A senha e obrigatoria.',
+            'name.required' => 'O nome é obrigatório.',
+            'email.required' => 'O e-mail é obrigatório.',
+            'email.unique' => 'Este e-mail já está cadastrado.',
+            'phone.required' => 'O telefone é obrigatório.',
+            'user_type.required' => 'O tipo de usuário é obrigatório.',
+            'user_type.in' => 'Tipo de usuário inválido.',
+            'password.required' => 'A senha é obrigatória.',
             'password.min' => 'A senha deve ter pelo menos 8 caracteres.',
-            'password.confirmed' => 'As senhas nao conferem.',
+            'password.confirmed' => 'As senhas não conferem.',
         ];
     }
 }

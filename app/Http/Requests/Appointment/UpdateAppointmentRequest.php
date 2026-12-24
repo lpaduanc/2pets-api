@@ -69,11 +69,11 @@ class UpdateAppointmentRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'appointment_time.date_format' => 'O horario deve estar no formato HH:mm.',
-            'type.enum' => 'Tipo de consulta invalido.',
-            'status.in' => 'Status invalido.',
-            'duration.min' => 'A duracao minima e de 15 minutos.',
-            'price.min' => 'O preco deve ser um valor positivo.',
+            'appointment_time.date_format' => 'O horário deve estar no formato HH:mm.',
+            'type.enum' => 'Tipo de consulta inválido.',
+            'status.in' => 'Status inválido.',
+            'duration.min' => 'A duração mínima é de 15 minutos.',
+            'price.min' => 'O preço deve ser um valor positivo.',
         ];
     }
 

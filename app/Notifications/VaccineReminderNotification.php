@@ -2,7 +2,6 @@
 
 namespace App\Notifications;
 
-use App\Notifications\Support\FrontendRoute;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -18,30 +17,29 @@ class VaccineReminderNotification extends Notification
         private readonly string $dueDate
     ) {}
 
+    /**
+     * Só e-mail: o aviso in-app e o push saem por `NotificationService::sendNotification()`,
+     * que recebe esta classe em `$mail`. Declarar `database` aqui duplicaria os dois.
+     */
     public function via($notifiable): array
     {
-        return ['mail', 'database'];
+        return ['mail'];
     }
 
     public function toMail($notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject("Vacina de {$this->petName} vence em {$this->daysUntil} dias - 2pets")
+            ->subject("Vacina de {$this->petName} vence em {$this->timeLeft()} - 2pets")
             ->view('emails.vaccine-reminder', [
                 'petName' => $this->petName,
                 'vaccineName' => $this->vaccineName,
-                'daysUntil' => $this->daysUntil,
+                'timeLeft' => $this->timeLeft(),
                 'dueDate' => $this->dueDate,
             ]);
     }
 
-    public function toArray($notifiable): array
+    private function timeLeft(): string
     {
-        return [
-            'type' => 'vaccine_reminder',
-            'title' => "Vacina de {$this->petName} vencendo!",
-            'message' => "A vacina {$this->vaccineName} vence em {$this->daysUntil} dias ({$this->dueDate}).",
-            'action_url' => FrontendRoute::TUTOR_HEALTH,
-        ];
+        return $this->daysUntil === 1 ? '1 dia' : "{$this->daysUntil} dias";
     }
 }
