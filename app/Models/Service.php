@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use App\Contracts\Sellable;
+use App\Services\Commercial\ServiceCost\ServiceCostCalculator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -21,6 +23,8 @@ class Service extends Model implements Sellable
     use SoftDeletes;
 
     protected $fillable = [
+        // PLANO 2.4: centro de custo (produto/serviço sem centro herdam o do grupo).
+        'cost_center_id',
         'professional_id',
         'organization_id',
         'name',
@@ -30,9 +34,17 @@ class Service extends Model implements Sellable
         'product_group_id',
         'duration',
         'price',
+        // Custo fixo por execução fora do estoque (terceiro, lavanderia) — PLANO 1.3.
+        'direct_cost',
         'commission_percent',
+        // Teto do desconto efetivo da linha na venda (PLANO 1.4); `null` = sem limite.
+        'max_discount_percent',
         'municipal_service_code',
         'lc116_code',
+        // NFS-e nacional: código de tributação nacional (cTribNac, 6 dígitos da Lista Nacional de
+        // Serviços) e NBS (9 dígitos) — spec fase4-transmissao-propria-nfse-nacional §5.3.
+        'national_tax_code',
+        'nbs_code',
         'show_in_price_list',
         'allow_price_override',
         'active',
@@ -49,7 +61,9 @@ class Service extends Model implements Sellable
     protected $casts = [
         'duration' => 'integer',
         'price' => 'decimal:2',
+        'direct_cost' => 'decimal:2',
         'commission_percent' => 'decimal:4',
+        'max_discount_percent' => 'decimal:4',
         'show_in_price_list' => 'boolean',
         'allow_price_override' => 'boolean',
         'active' => 'boolean',
@@ -77,6 +91,12 @@ class Service extends Model implements Sellable
         return $this->belongsTo(ServiceArea::class);
     }
 
+    /** Ficha técnica de insumos (PLANO 1.3). */
+    public function supplies(): HasMany
+    {
+        return $this->hasMany(ServiceSupply::class);
+    }
+
     public function saleItems(): MorphMany
     {
         return $this->morphMany(SaleItem::class, 'sellable');
@@ -91,9 +111,9 @@ class Service extends Model implements Sellable
         return $this->name;
     }
 
-    public function sellableUnitPrice(): float
+    public function sellableUnitPrice(): string
     {
-        return (float) $this->price;
+        return (string) ($this->price ?? '0');
     }
 
     public function allowsPriceOverride(): bool
@@ -106,6 +126,11 @@ class Service extends Model implements Sellable
         return $this->commission_percent === null ? null : (float) $this->commission_percent;
     }
 
+    public function maxDiscountPercent(): ?string
+    {
+        return $this->max_discount_percent === null ? null : (string) $this->max_discount_percent;
+    }
+
     /** Serviço nunca baixa estoque: o insumo consumido nele é outro item (doc 07). */
     public function movesStock(): bool
     {
@@ -113,13 +138,32 @@ class Service extends Model implements Sellable
     }
 
     /**
-     * Serviço não tem custo de aquisição no cadastro. A base de comissão `margin` (doc 09)
-     * aplicada a serviço equivale a `gross` — e é essa a leitura correta: a margem de um
-     * serviço é o próprio preço, já que o custo dele é mão de obra, não mercadoria.
+     * Custo de uma execução = Σ(insumo da ficha × custo médio) + custo direto, 4 casas
+     * (docs/gap-petflow/PLANO.md, 1.3). É o valor congelado em `sale_items.unit_cost` e a base
+     * de comissão `margin` (doc 09). Mesma conta da prévia e do `GET services/{id}/supplies`
+     * (`ServiceCostCalculator`); o custo médio é o VIGENTE, por isso só vale como snapshot.
      */
-    public function unitCost(): float
+    public function unitCost(): string
     {
-        return 0.0;
+        return (new ServiceCostCalculator)->calculate($this->price, $this->direct_cost, $this->costLines())['unit_cost'];
+    }
+
+    /**
+     * Linhas da ficha no formato do `ServiceCostCalculator`.
+     *
+     * @return list<array{product_id: int, quantity: string, average_cost: string|null}>
+     */
+    public function costLines(): array
+    {
+        // Sem `loadMissing`: o serviço vai serializado em outras respostas (item de venda) e não
+        // deve passar a carregar a ficha junto só porque o custo foi lido.
+        $supplies = $this->relationLoaded('supplies') ? $this->supplies : $this->supplies()->with('product')->get();
+
+        return $supplies->map(fn (ServiceSupply $supply): array => [
+            'product_id' => $supply->product_id,
+            'quantity' => (string) $supply->quantity,
+            'average_cost' => $supply->product?->average_cost,
+        ])->values()->all();
     }
 
     public function appearsInPriceList(): bool

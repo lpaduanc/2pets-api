@@ -70,6 +70,39 @@ class CommissionBaseCalculationTest extends TestCase
             ->assertJsonPath('data.1.base_amount', 48.5);
     }
 
+    public function test_net_of_card_fee_base_ignores_a_fee_passed_through_to_the_customer(): void
+    {
+        // Plano 1.1: com repasse, o acréscimo pago pelo cliente cobre a taxa — o profissional
+        // não perde comissão por um custo que a clínica não absorveu.
+        $this->makeCommissionRule(['calculation_base' => 'net_of_card_fee', 'percent' => 10]);
+        $card = PaymentMethod::create([
+            'organization_id' => $this->clinic->id, 'name' => 'Cartão Repasse', 'kind' => 'credit_card',
+            'direction' => 'in', 'fee_percent' => 0, 'fee_fixed' => 0, 'settlement_days' => 1, 'active' => true,
+        ]);
+        $card->feeTiers()->create([
+            'installments_from' => 1, 'installments_to' => 1, 'fee_percent' => '3', 'fee_fixed' => '0',
+            'first_settlement_days' => 1, 'interval_days' => 30, 'pass_to_customer' => true,
+        ]);
+        $productA = $this->makeProduct(['name' => 'Item A', 'price' => 50, 'sku' => 'A-'.uniqid()]);
+        $productB = $this->makeProduct(['name' => 'Item B', 'price' => 50, 'sku' => 'B-'.uniqid()]);
+
+        $this->openRegisterFor($this->receptionist);
+        $saleId = $this->postJson('/api/professional/sales', ['kind' => 'sale'])->json('data.id');
+        foreach ([$productA, $productB] as $product) {
+            $this->postJson("/api/professional/sales/{$saleId}/items", [
+                'sellable_type' => 'product', 'sellable_id' => $product->id, 'staff_id' => $this->groomerMember->id,
+            ])->assertCreated();
+        }
+        // 100 / 0,97 = 103,0927… → cobrado 103,10; taxa 3,09 ≤ acréscimo 3,10.
+        $this->postJson("/api/professional/sales/{$saleId}/receipts", ['payment_method_id' => $card->id, 'amount' => 100])
+            ->assertCreated()
+            ->assertJsonPath('data.surcharge_amount', '3.10');
+
+        $this->openCommissionsFor($this->groomerMember->id)
+            ->assertJsonPath('data.0.base_amount', 50)
+            ->assertJsonPath('data.1.base_amount', 50);
+    }
+
     public function test_margin_base_is_zero_when_a_product_sells_for_exactly_its_average_cost(): void
     {
         $this->makeCommissionRule(['calculation_base' => 'margin', 'percent' => 20]);
@@ -96,6 +129,44 @@ class CommissionBaseCalculationTest extends TestCase
         $this->openCommissionsFor($this->groomerMember->id)
             ->assertJsonPath('data.0.base_amount', 60)
             ->assertJsonPath('data.0.commission_amount', 12);
+    }
+
+    public function test_negative_margin_never_becomes_a_negative_commission_open_or_closed(): void
+    {
+        // Brinde de um produto de custo 30 numa venda paga: receita 0, base `margin` = −30,00. 20%
+        // daria −6,00, que o fechamento descontaria do profissional; a comissão é 0 (a base fica
+        // a real). O outro item (sem custo, sem responsável) só faz a venda ter recebimento — o
+        // fechamento exige recebimento até a data.
+        $this->makeCommissionRule(['calculation_base' => 'margin', 'percent' => 20]);
+        $product = $this->makeProduct(['price' => 100, 'average_cost' => 30, 'controls_stock' => false]);
+        $this->openRegisterFor($this->receptionist);
+        $saleId = $this->postJson('/api/professional/sales', ['kind' => 'sale'])->json('data.id');
+        $itemId = $this->postJson("/api/professional/sales/{$saleId}/items", [
+            'sellable_type' => 'product', 'sellable_id' => $product->id, 'staff_id' => $this->groomerMember->id,
+        ])->assertCreated()->json('data.id');
+        $this->postJson("/api/professional/sales/{$saleId}/items", ['sellable_type' => 'product', 'sellable_id' => $this->makeProduct(['price' => 50, 'controls_stock' => false])->id])
+            ->assertCreated();
+        $this->actingAs($this->owner, 'sanctum')
+            ->putJson("/api/professional/sales/{$saleId}/items/{$itemId}/courtesy", ['kind' => 'gift', 'reason' => 'Brinde'])
+            ->assertOk();
+        $this->actingAs($this->receptionist, 'sanctum')
+            ->postJson("/api/professional/sales/{$saleId}/receipts", ['payment_method_id' => $this->paymentMethodId($this->receptionist, 'cash'), 'amount' => '50.00'])
+            ->assertCreated()
+            ->assertJsonPath('sale.status', 'paid');
+
+        $this->openCommissionsFor($this->groomerMember->id)
+            ->assertJsonPath('data.0.base_amount', -30)
+            ->assertJsonPath('data.0.commission_amount', 0);
+
+        $this->actingAs($this->owner, 'sanctum')
+            ->postJson('/api/professional/commission-settlements', [
+                'staff_id' => $this->groomerMember->id, 'period_from' => now()->subDay()->toDateString(),
+                'period_to' => now()->toDateString(), 'received_until' => now()->toDateString(),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.total_amount', 0)
+            ->assertJsonPath('data.items.0.commission_amount', 0);
+        $this->assertSame('0.00', (string) \App\Models\CommissionSettlementItem::where('sale_item_id', $itemId)->value('commission_amount'));
     }
 
     private function paySaleWithDiscount(Product $product, float $discount): void

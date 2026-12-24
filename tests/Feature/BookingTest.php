@@ -4,8 +4,12 @@ namespace Tests\Feature;
 
 use App\Events\AppointmentBooked;
 use App\Events\AppointmentCancelled;
+use App\Events\AppointmentRescheduled;
 use App\Models\Appointment;
 use App\Models\Availability;
+use App\Models\Invoice;
+use App\Models\Organization;
+use App\Models\OrganizationMember;
 use App\Models\Pet;
 use App\Models\Professional;
 use App\Models\Service;
@@ -13,6 +17,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class BookingTest extends TestCase
@@ -96,6 +101,29 @@ class BookingTest extends TestCase
             'service_id' => $this->service->id,
             'status' => 'pending',
         ]);
+    }
+
+    /** Invariante 11 do faturamento: o preço é o combinado ao agendar, não o do dia do atendimento. */
+    public function test_visit_booked_by_the_tutor_generates_an_invoice_with_the_booked_price(): void
+    {
+        Sanctum::actingAs($this->tutor);
+        $appointmentId = $this->postJson('/api/public/booking', [
+            'professional_id' => $this->professionalUser->id,
+            'service_id' => $this->service->id,
+            'pet_id' => $this->pet->id,
+            'appointment_date' => now()->addDay()->setTime(10, 0)->toDateTimeString(),
+        ])->assertCreated()->json('data.id');
+        $this->service->update(['price' => 999]);
+
+        Sanctum::actingAs($this->professionalUser);
+        $this->postJson("/api/professional/appointments/{$appointmentId}/confirm")->assertOk();
+        $this->postJson("/api/professional/appointments/{$appointmentId}/start")->assertOk();
+        $this->postJson("/api/professional/appointments/{$appointmentId}/start")->assertOk();
+
+        $invoice = Invoice::where('appointment_id', $appointmentId)->sole();
+        $this->assertSame('pending', $invoice->status);
+        $this->assertCount(1, $invoice->items);
+        $this->assertEquals(150, $invoice->total);
     }
 
     public function test_unauthenticated_user_cannot_book(): void
@@ -361,5 +389,132 @@ class BookingTest extends TestCase
         ]);
 
         Event::assertDispatched(AppointmentCancelled::class);
+    }
+
+    // ---------------------------------------------------------------
+    // Quem pode cancelar/remarcar
+    // ---------------------------------------------------------------
+
+    /** @return array<string, array{string, array<string, string>}> */
+    public static function bookingChanges(): array
+    {
+        return [
+            'cancelar' => ['cancel', ['reason' => 'Teste']],
+            'remarcar' => ['reschedule', ['appointment_date' => now()->addDays(3)->setTime(14, 0)->toDateTimeString()]],
+        ];
+    }
+
+    /** @param  array<string, string>  $payload */
+    #[DataProvider('bookingChanges')]
+    public function test_strangers_cannot_change_someone_elses_booking(string $action, array $payload): void
+    {
+        Event::fake();
+        $appointment = $this->pendingAppointment();
+        $before = $appointment->fresh()->getAttributes();
+        $strangers = [User::factory()->tutor()->create(), User::factory()->professional()->create()];
+
+        foreach ($strangers as $stranger) {
+            Sanctum::actingAs($stranger);
+            $this->postJson("/api/public/booking/{$appointment->id}/{$action}", $payload)->assertForbidden();
+        }
+
+        $this->assertSame($before, $appointment->fresh()->getAttributes());
+        Event::assertNotDispatched(AppointmentCancelled::class);
+        Event::assertNotDispatched(AppointmentRescheduled::class);
+    }
+
+    /** @param  array<string, string>  $payload */
+    #[DataProvider('bookingChanges')]
+    public function test_attending_professional_and_clinic_owner_can_change_the_booking(string $action, array $payload): void
+    {
+        Event::fake();
+        $clinicOwner = User::factory()->professional()->create();
+        $organization = Organization::factory()->create();
+        OrganizationMember::factory()->owner()->create(['organization_id' => $organization->id, 'user_id' => $clinicOwner->id]);
+        OrganizationMember::factory()->create(['organization_id' => $organization->id, 'user_id' => $this->professionalUser->id]);
+
+        foreach ([$this->professionalUser, $clinicOwner] as $allowed) {
+            Sanctum::actingAs($allowed);
+            $this->postJson("/api/public/booking/{$this->pendingAppointment()->id}/{$action}", $payload)->assertOk();
+        }
+    }
+
+    /** @param  array<string, string>  $payload */
+    #[DataProvider('bookingChanges')]
+    public function test_changing_an_unknown_booking_is_not_found(string $action, array $payload): void
+    {
+        Sanctum::actingAs($this->tutor);
+
+        $this->postJson("/api/public/booking/999999/{$action}", $payload)->assertNotFound();
+    }
+
+    // ---------------------------------------------------------------
+    // Só pets de quem está agendando
+    // ---------------------------------------------------------------
+
+    /** @return array<string, array{string, string}> */
+    public static function petEndpoints(): array
+    {
+        return [
+            'agendamento' => ['/api/public/booking', 'appointments'],
+            'lista de espera' => ['/api/public/waitlist', 'waitlists'],
+        ];
+    }
+
+    #[DataProvider('petEndpoints')]
+    public function test_cannot_use_a_pet_that_is_not_yours(string $url, string $table): void
+    {
+        $strangersPet = Pet::factory()->create();
+        $deletedPet = Pet::factory()->create(['user_id' => $this->tutor->id]);
+        $deletedPet->delete();
+        Event::fake();
+        Sanctum::actingAs($this->tutor);
+
+        foreach ([$strangersPet->id, $deletedPet->id, 999999] as $petId) {
+            $this->postJson($url, $this->petPayload($petId))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors(['pet_id' => 'Escolha um dos seus pets.']);
+        }
+
+        $this->assertDatabaseCount($table, 0);
+        Event::assertNotDispatched(AppointmentBooked::class);
+    }
+
+    #[DataProvider('petEndpoints')]
+    public function test_can_use_your_own_pet(string $url, string $table): void
+    {
+        Event::fake();
+        Sanctum::actingAs($this->tutor);
+
+        $this->postJson($url, $this->petPayload($this->pet->id))->assertCreated();
+
+        $this->assertDatabaseHas($table, ['pet_id' => $this->pet->id, 'client_id' => $this->tutor->id]);
+    }
+
+    /** @return array<string, mixed> */
+    private function petPayload(int $petId): array
+    {
+        $tomorrow = now()->addDay()->setTime(10, 0);
+
+        return [
+            'professional_id' => $this->professionalUser->id,
+            'service_id' => $this->service->id,
+            'pet_id' => $petId,
+            'appointment_date' => $tomorrow->toDateTimeString(),
+            'preferred_date' => $tomorrow->toDateString(),
+        ];
+    }
+
+    private function pendingAppointment(): Appointment
+    {
+        return Appointment::create([
+            'professional_id' => $this->professionalUser->id,
+            'client_id' => $this->tutor->id,
+            'pet_id' => $this->pet->id,
+            'service_id' => $this->service->id,
+            'appointment_date' => now()->addDay()->setTime(10, 0),
+            'duration' => 30,
+            'status' => 'pending',
+        ]);
     }
 }

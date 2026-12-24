@@ -269,6 +269,69 @@ class User extends Authenticatable implements HasMedia
         return $this->hasAnyRole(self::VET_ROLES);
     }
 
+    /**
+     * Quem pode cadastrar "paciente novo" pelo agendamento (`POST appointments/new-patient`),
+     * pela taxonomia de `docs/taxonomia-professional-type.md`:
+     *  - veterinário (papéis `VET_ROLES`);
+     *  - pet shop e banho e tosa: profissional cujo tipo (`users.user_type` /
+     *    `professionals.professional_type`) é `petshop` ou `grooming`; membro ativo de
+     *    organização do tipo `petshop` ou
+     *    `grooming` (qualquer cargo, inclusive recepção); ou quem tem o cargo `groomer` em
+     *    qualquer organização (o tosador da clínica).
+     * Fica de fora: recepção, assistente e técnico de clínica/laboratório, adestramento e
+     * creche/hotel (`training`/`pet_hotel`) — não pedidos; entram aqui se o produto decidir.
+     * Os papéis Spatie `petshop_owner`/`petshop_staff` NÃO servem de critério: a reconciliação
+     * dá `petshop_staff` à recepção de clínica e `petshop_owner` ao dono de hotel/adestramento.
+     */
+    public const NEW_PATIENT_BUSINESS_TYPES = ['petshop', 'grooming'];
+
+    public function canRegisterNewPatient(): bool
+    {
+        if ($this->isVeterinarian() || in_array($this->user_type, self::NEW_PATIENT_BUSINESS_TYPES, true)) {
+            return true;
+        }
+
+        return $this->hasNewPatientBusinessProfile() || $this->hasNewPatientBusinessMembership();
+    }
+
+    /**
+     * Usa `professional` já carregado quando existe: `UserResource` é serializado por linha
+     * em listas (cliente de cada agendamento da agenda do dia), e um `exists()` aqui virava
+     * uma query por agendamento.
+     */
+    private function hasNewPatientBusinessProfile(): bool
+    {
+        if ($this->relationLoaded('professional')) {
+            return in_array($this->professional?->professional_type?->value, self::NEW_PATIENT_BUSINESS_TYPES, true);
+        }
+
+        return Professional::query()->where('user_id', $this->id)->whereIn('professional_type', self::NEW_PATIENT_BUSINESS_TYPES)->exists();
+    }
+
+    /** Mesmo cuidado de `hasNewPatientBusinessProfile()` para `activeOrganizationMemberships.organization`. */
+    private function hasNewPatientBusinessMembership(): bool
+    {
+        if ($this->relationLoaded('activeOrganizationMemberships')) {
+            return $this->activeOrganizationMemberships->contains(
+                fn (OrganizationMember $membership): bool => $this->isNewPatientBusinessMembership($membership)
+            );
+        }
+
+        return $this->activeOrganizationMemberships()
+            ->where(fn ($q) => $q->where('role', \App\Enums\OrganizationRole::GROOMER->value)
+                ->orWhereHas('organization', fn ($org) => $org->whereIn('organization_type', self::NEW_PATIENT_BUSINESS_TYPES)))
+            ->exists();
+    }
+
+    private function isNewPatientBusinessMembership(OrganizationMember $membership): bool
+    {
+        if ($membership->role === \App\Enums\OrganizationRole::GROOMER) {
+            return true;
+        }
+
+        return in_array($membership->organization?->organization_type?->value, self::NEW_PATIENT_BUSINESS_TYPES, true);
+    }
+
     // ------------------------------------------------------------------
     // Desativação voluntária de conta (não confundir com `is_suspended`, punitiva, nem
     // com `deleted_at`, que só existe após anonimização LGPD)
@@ -520,6 +583,17 @@ class User extends Authenticatable implements HasMedia
     {
         return $this->activeOrganizationMemberships
             ->contains(fn (OrganizationMember $member): bool => $member->hasPermission($permission));
+    }
+
+    /**
+     * Permissão efetiva = papel Spatie OU exceção pontual da organização — a mesma régua de
+     * `EnsurePermission`. Checagem fina dentro do controller (ex.: mostrar contato em massa)
+     * tem de usar esta, não `can()`: com `can()` sozinho, quem passou pela rota via override
+     * entrava na tela sem o dado que a permissão libera.
+     */
+    public function hasEffectivePermission(string $permission): bool
+    {
+        return $this->can($permission) || $this->hasOrganizationPermissionOverride($permission);
     }
 
     /**

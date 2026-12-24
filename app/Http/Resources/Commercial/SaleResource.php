@@ -45,6 +45,8 @@ class SaleResource extends JsonResource
             'discount_type' => $this->discount_type->value,
             'discount_value' => (float) $this->discount_value,
             'discount_amount' => (float) $this->discount_amount,
+            // Σ acréscimos de repasse da taxa de cartão (plano 1.1), já incluído no `total`.
+            'surcharge_amount' => $this->surcharge_amount ?? '0.00',
             'subtotal' => (float) $this->subtotal,
             'total' => (float) $this->total,
             'paid_amount' => (float) $this->paid_amount,
@@ -63,7 +65,12 @@ class SaleResource extends JsonResource
                 'name' => $this->createdBy->name,
             ]),
 
-            'items' => SaleItemResource::collection($this->whenLoaded('items')),
+            // Crediário (PLANO 2.2): venda com plano não cancelado só recebe pelas parcelas do cliente.
+            // `whenLoaded` devolve null quando a relação carregada é vazia; aqui o falso importa.
+            // A listagem traz `creditPlan` no eager load (`Sale::RESOURCE_RELATIONS`).
+            'has_credit_plan' => $this->creditPlan !== null,
+            'credit_plan' => $this->creditPlanSummary(),
+            'items' => SaleItemResource::collection($this->whenLoaded('items', fn () => $this->itemsWithNetTotals())),
             'receipts' => SaleReceiptResource::collection($this->whenLoaded('receipts')),
 
             // Pendência fiscal da consulta (doc 01): documentos que a venda ainda precisa ter
@@ -76,6 +83,37 @@ class SaleResource extends JsonResource
             ), []),
 
             'created_at' => $this->created_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * `installments` (número, vencimento, valor, situação na data de negócio): o recibo do PDV e
+     * quem não vê o extrato do cliente mostram as parcelas sem outra chamada. Só quando a relação
+     * veio carregada (`Sale::RESOURCE_RELATIONS` traz `creditPlan.installments`) — sem N+1.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function creditPlanSummary(): ?array
+    {
+        $plan = $this->creditPlan;
+
+        if ($plan === null) {
+            return null;
+        }
+
+        $today = \App\Support\BusinessClock::today();
+
+        return [
+            'id' => $plan->id,
+            'installments_count' => (int) $plan->installments_count,
+            'client_id' => $plan->client_id,
+            'status' => $plan->status,
+            'installments' => $plan->relationLoaded('installments') ? $plan->installments->map(fn ($installment): array => [
+                'number' => $installment->number,
+                'due_date' => $installment->due_date->toDateString(),
+                'amount' => (string) $installment->amount,
+                'status' => $installment->displayStatus($today),
+            ])->values()->all() : null,
         ];
     }
 }

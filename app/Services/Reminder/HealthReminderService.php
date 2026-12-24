@@ -3,82 +3,24 @@
 namespace App\Services\Reminder;
 
 use App\Enums\NotificationType;
-use App\Models\Medication;
+use App\Enums\ReminderType;
 use App\Models\Pet;
+use App\Models\PetMedication;
 use App\Models\Reminder;
 use App\Models\ReminderPreference;
-use App\Models\Vaccination;
+use App\Notifications\Support\FrontendRoute;
 use App\Services\Notification\NotificationService;
+use App\Support\BusinessClock;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 final class HealthReminderService
 {
     public function __construct(
         private readonly NotificationService $notificationService
     ) {}
-
-    public function createVaccinationReminder(Vaccination $vaccination): ?Reminder
-    {
-        if (!$vaccination->next_dose_date) {
-            return null;
-        }
-
-        $pet = $vaccination->pet;
-        $user = $pet->user;
-
-        $preference = $this->getUserPreference($user->id, 'vaccination');
-        $reminderDate = $vaccination->next_dose_date->subDays($preference->days_before);
-
-        if ($reminderDate->isPast()) {
-            return null;
-        }
-
-        return Reminder::create([
-            'user_id' => $user->id,
-            'pet_id' => $pet->id,
-            'type' => 'vaccination',
-            'title' => "Vacina: {$vaccination->vaccine_name}",
-            'description' => "A próxima dose de {$vaccination->vaccine_name} para {$pet->name} está próxima.",
-            'due_date' => $vaccination->next_dose_date,
-            'reminder_date' => $reminderDate,
-            'metadata' => ['vaccination_id' => $vaccination->id],
-        ]);
-    }
-
-    public function createMedicationReminder(Medication $medication): Collection
-    {
-        $pet = $medication->pet;
-        $user = $pet->user;
-
-        $preference = $this->getUserPreference($user->id, 'medication');
-        $reminders = collect();
-
-        $startDate = $medication->start_date;
-        $endDate = $medication->end_date;
-        $frequency = $medication->frequency_hours;
-
-        $currentDate = $startDate;
-        while ($currentDate <= $endDate) {
-            $reminderDate = $currentDate->copy()->subDays($preference->days_before);
-
-            if (!$reminderDate->isPast()) {
-                $reminders->push(Reminder::create([
-                    'user_id' => $user->id,
-                    'pet_id' => $pet->id,
-                    'type' => 'medication',
-                    'title' => "Medicação: {$medication->name}",
-                    'description' => "Hora de administrar {$medication->name} para {$pet->name}. Dosagem: {$medication->dosage}",
-                    'due_date' => $currentDate,
-                    'reminder_date' => $reminderDate,
-                    'metadata' => ['medication_id' => $medication->id],
-                ]));
-            }
-
-            $currentDate->addHours($frequency);
-        }
-
-        return $reminders;
-    }
 
     public function createCheckupReminder(Pet $pet): Reminder
     {
@@ -99,17 +41,30 @@ final class HealthReminderService
         ]);
     }
 
+    /**
+     * Envia os lembretes do dia e os adiados cujo prazo acabou.
+     *
+     * @return int quantos avisos saíram
+     */
+    public function sendDue(): int
+    {
+        return $this->dueReminders()
+            ->groupBy(fn (Reminder $reminder): string => $this->noticeKey($reminder))
+            ->filter(fn (Collection $sameNotice): bool => $this->sendSafely($sameNotice))
+            ->count();
+    }
+
     public function sendReminder(Reminder $reminder): void
     {
         if ($reminder->isSent()) {
             return;
         }
 
-        $type = $this->getNotificationType($reminder->type);
+        $type = ReminderType::tryFrom($reminder->type);
 
         $this->notificationService->sendNotification(
             $reminder->user,
-            $type,
+            $type?->notificationType() ?? NotificationType::MEDICATION_REMINDER,
             $reminder->title,
             $reminder->description,
             [
@@ -117,10 +72,76 @@ final class HealthReminderService
                 'pet_id' => $reminder->pet_id,
                 'type' => $reminder->type,
                 'due_date' => $reminder->due_date->toDateString(),
-            ]
+            ],
+            $type?->actionUrl() ?? FrontendRoute::TUTOR_HEALTH,
         );
 
         $reminder->markAsSent();
+    }
+
+    /**
+     * Pendente com vencimento passado não sai: a dose perdida não volta. O adiado sai mesmo
+     * vencido, porque foi o tutor quem pediu para ser lembrado depois.
+     *
+     * @return Collection<int, Reminder>
+     */
+    private function dueReminders(): Collection
+    {
+        $today = BusinessClock::todayString();
+
+        return Reminder::query()
+            ->where(fn (Builder $due) => $due
+                ->where(fn (Builder $pending) => $pending
+                    ->where('status', 'pending')
+                    ->whereDate('reminder_date', '<=', $today)
+                    ->whereDate('due_date', '>=', $today)
+                    ->whereNotExists($this->medicationsWithDoseReminders()))
+                ->orWhere(fn (Builder $snoozed) => $snoozed
+                    ->where('status', 'snoozed')
+                    ->where('snoozed_until', '<=', now())))
+            ->whereHas('pet')
+            ->whereHas('user', fn (Builder $user) => $user->whereNull('deactivated_at'))
+            ->with('user')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * O item da receita que o tutor acompanha dose a dose (`reminders:medication-doses`) não gera
+     * também o aviso diário. Vale mesmo com a medicação já encerrada: não há mais o que administrar.
+     */
+    private function medicationsWithDoseReminders(): Builder
+    {
+        return PetMedication::query()
+            ->selectRaw('1')
+            ->where('reminders_enabled', true)
+            ->whereRaw("pet_medications.prescription_item_id::text = reminders.metadata->>'prescription_item_id'");
+    }
+
+    /** A prescrição grava um lembrete por dose, mas o comando é diário: um aviso por item. */
+    private function noticeKey(Reminder $reminder): string
+    {
+        $itemId = $reminder->metadata['prescription_item_id'] ?? null;
+
+        return $itemId === null ? "reminder:{$reminder->id}" : "prescription_item:{$itemId}";
+    }
+
+    /** @param  Collection<int, Reminder>  $sameNotice */
+    private function sendSafely(Collection $sameNotice): bool
+    {
+        try {
+            $this->sendReminder($sameNotice->first());
+            $sameNotice->skip(1)->each->markAsSent();
+
+            return true;
+        } catch (Throwable $exception) {
+            Log::error('Reminder delivery failed', [
+                'reminder_id' => $sameNotice->first()->id,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return false;
+        }
     }
 
     public function getPendingReminders(int $userId): Collection
@@ -129,10 +150,10 @@ final class HealthReminderService
             ->whereIn('status', ['pending', 'snoozed'])
             ->where(function ($query) {
                 $query->where('reminder_date', '<=', now())
-                      ->orWhere(function ($q) {
-                          $q->where('status', 'snoozed')
+                    ->orWhere(function ($q) {
+                        $q->where('status', 'snoozed')
                             ->where('snoozed_until', '<=', now());
-                      });
+                    });
             })
             ->with('pet')
             ->orderBy('due_date')
@@ -146,15 +167,4 @@ final class HealthReminderService
             ['days_before' => 7]
         );
     }
-
-    private function getNotificationType(string $reminderType): NotificationType
-    {
-        return match ($reminderType) {
-            'vaccination' => NotificationType::VACCINATION_DUE,
-            'medication' => NotificationType::MEDICATION_REMINDER,
-            'checkup' => NotificationType::HEALTH_CHECKUP_DUE,
-            default => NotificationType::REMINDER,
-        };
-    }
 }
-

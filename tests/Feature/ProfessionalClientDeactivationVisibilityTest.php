@@ -89,7 +89,7 @@ class ProfessionalClientDeactivationVisibilityTest extends TestCase
         $professional = User::factory()->professional()->create();
         $tutor = $this->createLinkedTutor($professional);
 
-        $tutor->forceFill(['name' => 'Usuario Removido'])->save();
+        $tutor->forceFill(['name' => 'Usuário Removido'])->save();
         $tutor->delete();
 
         Sanctum::actingAs($professional);

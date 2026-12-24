@@ -13,6 +13,7 @@ use App\Services\Report\RevenueReportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Gate;
 
 class ReportController extends Controller
 {
@@ -26,12 +27,7 @@ class ReportController extends Controller
     public function downloadInvoice(Request $request, int $invoiceId): Response
     {
         $invoice = Invoice::findOrFail($invoiceId);
-
-        // Verify access
-        $user = $request->user();
-        if ($invoice->professional_id !== $user->id && $invoice->client_id !== $user->id) {
-            abort(403, 'Unauthorized');
-        }
+        Gate::forUser($request->user())->authorize('view', $invoice);
 
         return $this->invoicePdfService->generate($invoice);
     }

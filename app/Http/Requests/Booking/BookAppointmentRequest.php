@@ -4,6 +4,7 @@ namespace App\Http\Requests\Booking;
 
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 /**
  * `POST /api/public/booking` — Fase 2, item 6: `professional_id` deixou de ser
@@ -28,10 +29,17 @@ class BookAppointmentRequest extends FormRequest
             'organization_id' => ['nullable', 'integer', 'exists:organizations,id'],
             'location_id' => ['nullable', 'integer', 'exists:locations,id'],
             'service_id' => ['required', 'integer', 'exists:services,id'],
-            'pet_id' => ['nullable', 'integer', 'exists:pets,id'],
-            'appointment_date' => ['required', 'date', 'after_or_equal:today'],
+            // A fatura do atendimento vai para o dono do pet: só vale pet de quem está agendando.
+            'pet_id' => ['nullable', 'integer', Rule::exists('pets', 'id')->where('user_id', $this->user()->id)->withoutTrashed()],
+            'appointment_date' => ['required', 'date', 'after_or_equal:'.\App\Support\BusinessClock::todayString()],
             'notes' => ['nullable', 'string', 'max:1000'],
         ];
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return ['pet_id.exists' => 'Escolha um dos seus pets.'];
     }
 
     public function withValidator(Validator $validator): void

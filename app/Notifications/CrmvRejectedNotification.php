@@ -25,7 +25,7 @@ class CrmvRejectedNotification extends Notification
     public function toMail($notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Verificacao de CRMV - 2pets')
+            ->subject('Verificação de CRMV - 2pets')
             ->view('emails.crmv-rejected', [
                 'professionalName' => $this->professionalName,
                 'crmvNumber' => $this->crmvNumber,
@@ -37,7 +37,7 @@ class CrmvRejectedNotification extends Notification
     {
         return [
             'type' => 'crmv_rejected',
-            'title' => 'CRMV nao verificado',
+            'title' => 'CRMV não verificado',
             'message' => "Motivo: {$this->rejectionReason}. Reenvie o documento.",
             'action_url' => FrontendRoute::PROFESSIONAL_PROFILE,
         ];

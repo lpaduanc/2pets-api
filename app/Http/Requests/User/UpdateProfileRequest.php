@@ -9,6 +9,7 @@ use App\Http\Requests\Concerns\CanonicalizesSpecialties;
 use App\Http\Requests\Registration\Concerns\HasProfessionalCapabilityRules;
 use App\Models\Professional;
 use App\Models\User;
+use App\Rules\CnpjFormat;
 use App\Rules\ValidCpf;
 use App\Rules\ValidSpecialty;
 use Closure;
@@ -152,14 +153,14 @@ class UpdateProfileRequest extends FormRequest
                 ->exists();
 
             if ($cpfBelongsToAnotherUser) {
-                $fail('Este CPF ja esta cadastrado.');
+                $fail('Este CPF já está cadastrado.');
             }
         };
     }
 
     /**
      * Mesmo raciocinio do CPF: `professionals.cnpj` tem indice unico e o mutator grava
-     * limpo, entao a checagem precisa comparar digitos contra digitos. Sem isto, um CNPJ
+     * limpo, entao a checagem precisa comparar valor normalizado contra normalizado. Sem isto, um CNPJ
      * ja usado passa na validacao e a gravacao morre com 23505 (HTTP 500).
      */
     private function uniqueProfessionalCnpjRule(): Closure
@@ -171,7 +172,7 @@ class UpdateProfileRequest extends FormRequest
                 ->exists();
 
             if ($cnpjBelongsToAnother) {
-                $fail('Este CNPJ ja esta cadastrado.');
+                $fail('Este CNPJ já está cadastrado.');
             }
         };
     }
@@ -202,7 +203,7 @@ class UpdateProfileRequest extends FormRequest
             'professional' => ['sometimes', 'array'],
             'professional.professional_type' => ['sometimes', 'nullable', Rule::in(ProfessionalType::values())],
             'professional.business_name' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'professional.cnpj' => ['sometimes', 'nullable', 'digits:'.Cnpj::DIGIT_COUNT, $this->uniqueProfessionalCnpjRule()],
+            'professional.cnpj' => ['sometimes', 'nullable', new CnpjFormat, $this->uniqueProfessionalCnpjRule()],
             'professional.crmv' => ['sometimes', 'nullable', 'string', 'max:255'],
             'professional.crmv_state' => ['sometimes', 'nullable', 'string', 'max:2'],
             'professional.specialties' => ['sometimes', 'nullable', 'array'],
@@ -338,7 +339,7 @@ class UpdateProfileRequest extends FormRequest
         return [
             'company' => ['sometimes', 'array'],
             'company.company_name' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'company.cnpj' => ['sometimes', 'nullable', 'digits:'.Cnpj::DIGIT_COUNT],
+            'company.cnpj' => ['sometimes', 'nullable', new CnpjFormat],
             'company.contact_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'company.contact_position' => ['sometimes', 'nullable', 'string', 'max:255'],
             'company.phone' => ['sometimes', 'nullable', 'string', 'max:20'],
@@ -352,17 +353,17 @@ class UpdateProfileRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'email.unique' => 'Este e-mail ja esta em uso.',
+            'email.unique' => 'Este e-mail já está em uso.',
             'birth_date.before' => 'A data de nascimento deve ser no passado.',
-            'gender.in' => 'Genero invalido.',
+            'gender.in' => 'Gênero inválido.',
             'new_password.min' => 'A nova senha deve ter pelo menos 8 caracteres.',
-            'new_password.confirmed' => 'A confirmacao da nova senha nao confere.',
+            'new_password.confirmed' => 'A confirmação da nova senha não confere.',
             'new_password.required_with' => 'Informe a nova senha para trocar a senha.',
             'current_password.required_with' => 'Informe a senha atual para trocar a senha.',
-            'professional.technical_responsible_id.exists' => 'Responsavel tecnico invalido.',
-            'professional.technical_responsible_name.required' => 'Informe o nome do responsavel tecnico.',
-            'professional.technical_responsible_crmv.required' => 'Informe o CRMV do responsavel tecnico.',
-            'professional.technical_responsible_crmv_state.required' => 'Informe a UF do CRMV do responsavel tecnico.',
+            'professional.technical_responsible_id.exists' => 'Responsável técnico inválido.',
+            'professional.technical_responsible_name.required' => 'Informe o nome do responsável técnico.',
+            'professional.technical_responsible_crmv.required' => 'Informe o CRMV do responsável técnico.',
+            'professional.technical_responsible_crmv_state.required' => 'Informe a UF do CRMV do responsável técnico.',
             'professional.technical_responsible_crmv_state.size' => 'A UF do CRMV deve ter 2 letras.',
             ...$this->professionalCapabilityPatchMessages(),
         ];

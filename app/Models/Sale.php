@@ -3,11 +3,14 @@
 namespace App\Models;
 
 use App\Enums\DiscountType;
+use App\Enums\FiscalDocumentOperation;
 use App\Enums\FiscalDocumentStatus;
 use App\Enums\FiscalOperation;
 use App\Enums\QuoteStatus;
 use App\Enums\SaleKind;
 use App\Enums\SaleStatus;
+use App\Services\Commercial\Profitability\SaleAllocationService;
+use App\Support\Money\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -46,6 +49,7 @@ class Sale extends Model
         'discount_type',
         'discount_value',
         'discount_amount',
+        'surcharge_amount',
         'subtotal',
         'total',
         'paid_amount',
@@ -91,6 +95,7 @@ class Sale extends Model
             'discount_type' => DiscountType::class,
             'discount_value' => 'decimal:2',
             'discount_amount' => 'decimal:2',
+            'surcharge_amount' => 'decimal:2',
             'subtotal' => 'decimal:2',
             'total' => 'decimal:2',
             'paid_amount' => 'decimal:2',
@@ -109,12 +114,20 @@ class Sale extends Model
     /** Relações que a consulta de vendas e o recibo precisam para não cair em N+1. */
     public const RESOURCE_RELATIONS = [
         'items.staff.user',
+        'items.sellable',
+        'items.courtesyMarkedBy:id,name',
+        // PLANO 3.2: nome da promoção da linha.
+        'items.promotion:id,name',
         'receipts.paymentMethod',
         'client',
         'pet',
         'cashRegister',
         'createdBy',
         'fiscalDocuments',
+        // Crediário (PLANO 2.2): o front esconde "Adicionar recebimento" em venda com plano.
+        'creditPlan:id,sale_id,client_id,installments_count,status',
+        // O recibo "Venda concluída" mostra as parcelas sem uma segunda chamada.
+        'creditPlan.installments',
     ];
 
     public function organization(): BelongsTo
@@ -179,6 +192,12 @@ class Sale extends Model
         return $this->belongsTo(Hospitalization::class);
     }
 
+    /** Plano de crediário não cancelado (PLANO 2.2) — no máximo um por venda. */
+    public function creditPlan(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(ClientCreditPlan::class)->where('status', '!=', ClientCreditPlan::CANCELLED);
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(SaleItem::class);
@@ -195,9 +214,13 @@ class Sale extends Model
             ->where('reference_type', self::class);
     }
 
+    /**
+     * Só os documentos DA VENDA: a NF-e de devolução também guarda o `sale_id`, mas não cumpre
+     * (nem cria) obrigação de emitir a venda (spec fase4-fiscal §2).
+     */
     public function fiscalDocuments(): HasMany
     {
-        return $this->hasMany(FiscalDocument::class);
+        return $this->hasMany(FiscalDocument::class)->where('operation', FiscalDocumentOperation::SALE->value);
     }
 
     /**
@@ -207,26 +230,73 @@ class Sale extends Model
      * O desconto percentual é reaplicado sobre o subtotal novo: adicionar um item a uma venda
      * com 10% de desconto tem que dar 10% sobre o total maior, e é por isso que o TIPO fica
      * gravado ao lado do valor (ver `App\Enums\DiscountType`).
+     *
+     * O acréscimo de repasse da taxa de cartão (`surcharge_amount`, Σ dos recebimentos — plano
+     * 1.1) entra DEPOIS do desconto: o desconto percentual incide só sobre os itens, nunca sobre
+     * o acréscimo que o cliente aceitou pagar para parcelar.
      */
     public function recalculateTotals(): void
     {
-        $subtotal = round((float) $this->items()->sum('total'), 2);
-        $discount = $this->discount_type->amountFor($subtotal, (float) $this->discount_value);
+        // `sum()` de coluna decimal volta como string exata do Postgres; não passa por float.
+        $subtotal = Money::of($this->items()->sum('total'));
+        $discount = $this->discount_type->moneyFor($subtotal, (string) ($this->discount_value ?? '0'));
 
-        $this->subtotal = $subtotal;
-        $this->discount_amount = $discount;
-        $this->total = round($subtotal - $discount, 2);
+        $this->subtotal = $subtotal->toString();
+        $this->discount_amount = $discount->toString();
+        $this->total = $subtotal->minus($discount)->plus($this->surcharge_amount ?? '0')->toString();
+    }
+
+    /**
+     * Quanto cada linha custou ao cliente: total da linha menos a parte dela no desconto do
+     * cabeçalho, rateado pelo maior resto — a soma é o total da venda, centavo a centavo. Base
+     * da devolução em dinheiro (`SaleReturnService`). Exige `items` carregados.
+     *
+     * O rateio mora em `SaleAllocationService` (PLANO 1.5, única fonte): linha de brinde/cortesia/
+     * retorno fica fora dele, com líquido zero.
+     *
+     * @return array<int, Money> por `sale_items.id`
+     */
+    public function netItemTotals(): array
+    {
+        return (new SaleAllocationService)->netItemTotals($this);
+    }
+
+    /**
+     * Itens com o líquido já resolvido (`SaleItem::$resolvedNetTotal`), para a listagem mostrar
+     * `below_cost` sem refazer o rateio por linha. Exige `items` carregados.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, SaleItem>
+     */
+    public function itemsWithNetTotals(): \Illuminate\Database\Eloquent\Collection
+    {
+        $net = $this->netItemTotals();
+        $this->items->each(fn (SaleItem $item) => $item->resolvedNetTotal = $net[$item->id]);
+
+        // Ordem de lançamento: a relação não tem `ORDER BY`, e o Postgres devolve as linhas em
+        // qualquer ordem depois de um UPDATE — a tela (e o `QuoteFlowTest`) viam a ordem trocar.
+        return $this->items->sortBy('id')->values();
+    }
+
+    /** Total sem o acréscimo de repasse: o que os itens valem para o cliente após o desconto. */
+    public function totalWithoutSurchargeMoney(): Money
+    {
+        return Money::of($this->total)->minus($this->surcharge_amount ?? '0');
     }
 
     public function amountDue(): float
     {
-        return round((float) $this->total - (float) $this->paid_amount, 2);
+        return $this->amountDueMoney()->toFloat();
     }
 
     public function isFullyPaid(): bool
     {
         // Um centavo de tolerância: parcelamento em 3x de R$ 100,00 dá 33,33 × 3 = 99,99.
-        return $this->amountDue() <= 0.01;
+        return $this->amountDueMoney()->isLessThanOrEqualTo('0.01');
+    }
+
+    public function amountDueMoney(): Money
+    {
+        return Money::of($this->total)->minus($this->paid_amount);
     }
 
     public function isQuote(): bool
@@ -251,7 +321,7 @@ class Sale extends Model
     /** `valid_until` já passou? Sem validade definida, o orçamento não vence. */
     public function isPastValidity(): bool
     {
-        return $this->valid_until !== null && $this->valid_until->lt(today());
+        return $this->valid_until !== null && $this->valid_until->lt(\App\Support\BusinessClock::today());
     }
 
     /**
@@ -291,7 +361,7 @@ class Sale extends Model
                 ->where("{$table}.quote_status", QuoteStatus::EXPIRED->value)
                 ->orWhere(fn (Builder $vencido) => $vencido
                     ->whereIn("{$table}.quote_status", QuoteStatus::expirableValues())
-                    ->whereDate("{$table}.valid_until", '<', today())));
+                    ->whereDate("{$table}.valid_until", '<', \App\Support\BusinessClock::today())));
         }
 
         $query->where("{$table}.quote_status", $status->value);
@@ -299,7 +369,7 @@ class Sale extends Model
         if ($status->canExpire()) {
             $query->where(fn (Builder $q) => $q
                 ->whereNull("{$table}.valid_until")
-                ->orWhereDate("{$table}.valid_until", '>=', today()));
+                ->orWhereDate("{$table}.valid_until", '>=', \App\Support\BusinessClock::today()));
         }
 
         return $query;
@@ -335,7 +405,8 @@ class Sale extends Model
             return [];
         }
 
-        $types = $this->items->pluck('sellable_type')->unique();
+        // Brinde/cortesia/retorno (PLANO 1.4) não entra em documento fiscal, logo não gera pendência.
+        $types = $this->items->reject(fn (SaleItem $item): bool => $item->isCourtesy())->pluck('sellable_type')->unique();
         $issuedKinds = $this->issuedFiscalDocumentKinds();
         $pending = [];
 
@@ -355,8 +426,9 @@ class Sale extends Model
      */
     private function issuedFiscalDocumentKinds(): Collection
     {
+        // Contingência conta como emitida: o cliente já levou o DANFE (spec fase4-fiscal §4).
         return $this->fiscalDocuments
-            ->where('status', FiscalDocumentStatus::AUTHORIZED)
+            ->filter(fn (FiscalDocument $document): bool => $document->status->countsAsIssued())
             ->map(fn (FiscalDocument $document): string => $document->kind->value)
             ->values();
     }
@@ -379,18 +451,18 @@ class Sale extends Model
             'fiscalDocuments',
             fn (Builder $documents) => $documents
                 ->where('kind', $kind)
-                ->where('status', FiscalDocumentStatus::AUTHORIZED->value)
+                ->whereIn('status', FiscalDocumentStatus::valuesWhere(fn (FiscalDocumentStatus $status): bool => $status->countsAsIssued()))
         );
 
         return match ($document) {
             'nfce' => $withoutAuthorizedDocument($paidSale($query), 'nfce')
                 ->whereIn('fiscal_operation', FiscalOperation::consumerInvoiceValues())
-                ->whereHas('items', fn (Builder $items) => $items->where('sellable_type', Product::class)),
+                ->whereHas('items', fn (Builder $items) => $items->where('sellable_type', Product::class)->whereNull('courtesy_kind')),
             'nfe' => $withoutAuthorizedDocument($paidSale($query), 'nfe')
                 ->whereNotIn('fiscal_operation', FiscalOperation::consumerInvoiceValues())
-                ->whereHas('items', fn (Builder $items) => $items->where('sellable_type', Product::class)),
+                ->whereHas('items', fn (Builder $items) => $items->where('sellable_type', Product::class)->whereNull('courtesy_kind')),
             'nfse' => $withoutAuthorizedDocument($paidSale($query), 'nfse')
-                ->whereHas('items', fn (Builder $items) => $items->where('sellable_type', Service::class)),
+                ->whereHas('items', fn (Builder $items) => $items->where('sellable_type', Service::class)->whereNull('courtesy_kind')),
             default => $query->where(fn (Builder $q) => $q
                 ->where('status', '!=', SaleStatus::PAID->value)
                 ->orWhere('kind', SaleKind::QUOTE->value)

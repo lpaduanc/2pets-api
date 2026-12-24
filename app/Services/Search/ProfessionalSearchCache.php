@@ -125,6 +125,7 @@ final class ProfessionalSearchCache
             'sort' => $filters->sortBy,
             'specialty' => $filters->specialties,
             'species' => $filters->species,
+            'home_service' => $filters->homeService,
             // `search()` hoje nem chega ao cache quando `available_now` está ligado (o
             // filtro depende do minuto atual). Entra na chave mesmo assim: se alguém um dia
             // remover esse desvio, a alternativa é duas buscas diferentes compartilharem

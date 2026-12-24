@@ -1,9 +1,9 @@
 @extends('emails.layout')
-@section('title', 'Nova Avaliacao Recebida')
+@section('title', 'Nova Avaliação Recebida')
 @section('content')
-    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Nova Avaliacao!</h1>
+    <h1 style="color: #333; font-size: 24px; margin: 0 0 16px 0;">Nova Avaliação!</h1>
     <p style="color: #555; font-size: 16px; line-height: 1.6; margin: 0 0 24px 0;">
-        Voce recebeu uma nova avaliacao de <strong>{{ $tutorName }}</strong>!
+        Você recebeu uma nova avaliação de <strong>{{ $tutorName }}</strong>!
     </p>
     <div style="background-color: #FFF9E6; border-radius: 8px; padding: 20px; margin-bottom: 24px; text-align: center;">
         <span style="font-size: 32px; color: #F5A623;">{{ str_repeat('&#9733;', $rating) }}{{ str_repeat('&#9734;', 5 - $rating) }}</span>
@@ -18,7 +18,7 @@
         <tr>
             <td style="background-color: #6C63FF; border-radius: 8px;">
                 <a href="{{ $professionalProfileUrl }}" style="display: inline-block; padding: 14px 32px; color: #FFFFFF; text-decoration: none; font-weight: 600; font-size: 16px;">
-                    Ver avaliacao completa
+                    Ver avaliação completa
                 </a>
             </td>
         </tr>

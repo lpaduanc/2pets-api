@@ -38,6 +38,8 @@ class PetResource extends JsonResource
             'neutered' => $this->neutered,
             'neutered_status' => $this->neutered_status,
             'microchip_number' => $this->microchip_number,
+            // Número do RG Animal (SinPatinhas) — nunca na carteirinha pública, como o microchip.
+            'animal_registry_number' => $this->animal_registry_number,
 
             // Media
             'image' => $this->image_url,

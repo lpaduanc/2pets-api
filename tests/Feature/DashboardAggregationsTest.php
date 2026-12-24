@@ -30,6 +30,8 @@ use Tests\TestCase;
 class DashboardAggregationsTest extends TestCase
 {
     use RefreshDatabase;
+    // Datas montadas com now()/today() (UTC) contra a data de negócio (São Paulo): relógio fixo ao meio-dia.
+    use \Tests\Concerns\FreezesBusinessDay;
 
     public function test_admin_stats_aggregates_users_in_a_single_query_correctly(): void
     {
@@ -227,7 +229,11 @@ class DashboardAggregationsTest extends TestCase
             'invoice_number' => 'INV-REPORT-PAID',
             'issue_date' => now()->toDateString(),
             'due_date' => now()->addDays(10)->toDateString(),
-            'items' => [['service_id' => 1, 'description' => 'Consulta Geral', 'quantity' => 1, 'price' => 150]],
+            // Formato antigo (`price`) e atual (`unit_price`) na mesma fatura.
+            'items' => [
+                ['service_id' => 1, 'description' => 'Consulta Geral', 'quantity' => 1, 'price' => 60],
+                ['service_id' => 1, 'description' => 'Consulta Geral', 'quantity' => 2, 'unit_price' => 45, 'total' => 90],
+            ],
             'subtotal' => 150,
             'total' => 150,
             'status' => 'paid',

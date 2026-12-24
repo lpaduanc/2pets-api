@@ -2,10 +2,11 @@
 
 namespace App\Services\Commercial;
 
+use App\Models\Invoice;
 use App\Models\Sale;
 
 /**
- * "Quem está orçando" — cabeçalho do PDF e da página pública do orçamento (doc 24: "PDF com
+ * "Quem está orçando" (ou cobrando) — cabeçalho do PDF da fatura, do PDF e da página pública do orçamento (doc 24: "PDF com
  * identidade visual da clínica").
  *
  * Com organização, é a clínica (razão social, CNPJ, endereço). Sem organização é o vet volante,
@@ -17,7 +18,7 @@ final class QuoteIssuer
     /**
      * @return array{name: string, document: ?string, address: ?string, city: ?string, state: ?string, phone: ?string}
      */
-    public static function for(Sale $quote): array
+    public static function for(Sale|Invoice $quote): array
     {
         $quote->loadMissing(['organization', 'professional.professional']);
 
@@ -45,11 +46,19 @@ final class QuoteIssuer
 
         return [
             'name' => $profile?->business_name ?: ($user?->name ?? 'Profissional'),
-            'document' => $profile?->crmv ? 'CRMV '.$profile->crmv.($profile->crmv_state ? '/'.$profile->crmv_state : '') : null,
+            'document' => $profile?->crmv ? 'CRMV '.self::crmvWithState($profile->crmv, $profile->crmv_state) : null,
             'address' => $user?->address,
             'city' => $user?->city,
             'state' => $user?->state ?? null,
             'phone' => $user?->phone,
         ];
+    }
+
+    /** Parte dos cadastros já traz a UF no próprio número ("12345-SP"). */
+    private static function crmvWithState(string $crmv, ?string $state): string
+    {
+        $hasState = $state === null || $state === '' || preg_match('/[^A-Z]'.preg_quote($state, '/').'$/i', $crmv) === 1;
+
+        return $hasState ? $crmv : "{$crmv}/{$state}";
     }
 }

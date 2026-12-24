@@ -102,6 +102,11 @@ class InvoiceController extends Controller
 
         Gate::forUser($request->user())->authorize('view', $invoice);
 
+        // Só para o tutor: o profissional sem acesso ao pet não recebe o cadastro dele por aqui.
+        if ($invoice->client_id === $request->user()->id) {
+            $invoice->loadMissing(['appointment.pet', 'appointment.service', 'appointment.professional.professional']);
+        }
+
         return new InvoiceResource($invoice);
     }
 
@@ -127,6 +132,10 @@ class InvoiceController extends Controller
         );
 
         $invoice->update([...$data, ...$totals]);
+
+        if ($invoice->wasChanged('total')) {
+            $this->lifecycleService->closeOutdatedCharges($invoice);
+        }
 
         return (new InvoiceResource($invoice))->additional(['message' => 'Invoice updated'])->response();
     }

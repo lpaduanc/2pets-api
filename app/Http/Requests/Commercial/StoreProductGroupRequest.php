@@ -28,6 +28,10 @@ class StoreProductGroupRequest extends FormRequest
             'parent_id' => ['nullable', 'integer', 'exists:product_groups,id'],
             'default_markup_percent' => ['nullable', 'numeric', 'min:-100', 'max:100000'],
             'active' => ['nullable', 'boolean'],
+            // PLANO 2.4: produto e serviço do grupo sem centro próprio herdam este.
+            'cost_center_id' => ['sometimes', 'nullable', 'integer', new \App\Rules\ScopedCostCenterExists($this->user())],
+            // Fase 4 fiscal: herdado pelos produtos do grupo e dos subgrupos sem perfil próprio.
+            'tax_profile_id' => ['sometimes', 'nullable', 'integer', new \App\Rules\ScopedTaxProfileExists($this->user())],
         ];
     }
 }

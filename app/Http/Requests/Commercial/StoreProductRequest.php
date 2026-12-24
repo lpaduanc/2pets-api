@@ -40,8 +40,30 @@ class StoreProductRequest extends FormRequest
             'cest' => ['nullable', 'string', 'regex:/^\d{7}$/'],
             'unit_of_sale' => ['nullable', 'string', 'max:10'],
             'purpose' => ['nullable', Rule::enum(ProductPurpose::class)],
+            // Insumo de serviço (PLANO 1.3): fica fora do catálogo do PDV.
+            'is_supply' => ['sometimes', 'boolean'],
 
             'product_group_id' => ['nullable', 'integer', 'exists:product_groups,id'],
+            // PLANO 3.3: código da etiqueta da balança (4 a 6 dígitos, único na organização) e venda por peso.
+            'scale_code' => ['nullable', 'string', 'regex:/^\d{4,6}$/', function (string $attribute, mixed $value, \Closure $fail): void {
+                if ($value === null || $value === '') {
+                    return;
+                }
+
+                $taken = app(\App\Services\Commercial\CommercialScopeResolver::class)->scopeQuery(\App\Models\Product::query(), $this->user())
+                    ->whereRaw('CAST(scale_code AS INTEGER) = ?', [(int) $value])
+                    ->when($this->route('id') !== null, fn ($q) => $q->whereKeyNot((int) $this->route('id')))
+                    ->exists();
+
+                if ($taken) {
+                    $fail('Outro produto já usa este código de balança.');
+                }
+            }],
+            'sold_by_weight' => ['sometimes', 'boolean'],
+            // PLANO 2.4: centro de custo (vazio herda o do grupo).
+            'cost_center_id' => ['nullable', 'integer', new \App\Rules\ScopedCostCenterExists($this->user())],
+            // Fase 4 fiscal: perfil próprio; vazio herda o do grupo.
+            'tax_profile_id' => ['nullable', 'integer', new \App\Rules\ScopedTaxProfileExists($this->user())],
             'brand_id' => ['nullable', 'integer', 'exists:brands,id'],
             'category_id' => ['nullable', 'integer', 'exists:product_categories,id'],
 
@@ -49,15 +71,24 @@ class StoreProductRequest extends FormRequest
             // item 4): liga este produto à identidade clínica do calendário (vacina/vermífugo).
             'immunization_product_id' => ['nullable', 'integer', 'exists:immunization_products,id'],
 
-            'price' => ['required_without_all:markup_percent', 'nullable', 'numeric', 'min:0', 'max:9999999.99'],
-            'average_cost' => ['nullable', 'numeric', 'min:0'],
-            'last_cost' => ['nullable', 'numeric', 'min:0'],
+            'price' => ['required_without_all:markup_percent', 'nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999.99'],
+            'average_cost' => ['nullable', 'numeric', 'decimal:0,4', 'min:0'],
+            'last_cost' => ['nullable', 'numeric', 'decimal:0,4', 'min:0'],
             'markup_percent' => ['nullable', 'numeric', 'min:-100', 'max:100000'],
             'commission_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            // Teto do desconto na venda (PLANO 1.4); ausente/`null` = sem limite.
+            'max_discount_percent' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:100'],
 
-            'stock_quantity' => ['nullable', 'integer', 'min:0'],
-            'min_stock' => ['nullable', 'integer', 'min:0'],
-            'max_stock' => ['nullable', 'integer', 'min:0', 'gte:min_stock'],
+            'stock_quantity' => ['nullable', 'numeric', 'decimal:0,4', 'min:0'],
+            'min_stock' => ['nullable', 'numeric', 'decimal:0,4', 'min:0'],
+            'max_stock' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'gte:min_stock'],
+            // Projeção de compra (PLANO 3.4): vazio = herda (fornecedor → 15 dias; 30 dias; 1).
+            'preferred_supplier_id' => ['nullable', 'integer', new \App\Rules\ScopedSupplierExists($this->user())],
+            'lead_time_days' => ['nullable', 'integer', 'min:0', 'max:365'],
+            'target_coverage_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'purchase_multiple' => ['nullable', 'numeric', 'decimal:0,4', 'gt:0', 'max:99999999'],
+            'use_safety_stock' => ['boolean'],
+            'decimal_places_allowed' => ['nullable', 'integer', 'between:0,4'],
             'expiry_date' => ['nullable', 'date'],
 
             'show_in_price_list' => ['nullable', 'boolean'],

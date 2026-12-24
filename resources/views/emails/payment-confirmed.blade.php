@@ -12,11 +12,11 @@
                 <td style="color: #333; font-size: 14px; font-weight: 600; text-align: right; padding: 8px 0;">R$ {{ number_format($amount, 2, ',', '.') }}</td>
             </tr>
             <tr>
-                <td style="color: #999; font-size: 14px; padding: 8px 0;">Descricao</td>
+                <td style="color: #999; font-size: 14px; padding: 8px 0;">Descrição</td>
                 <td style="color: #333; font-size: 14px; text-align: right; padding: 8px 0;">{{ $description }}</td>
             </tr>
             <tr>
-                <td style="color: #999; font-size: 14px; padding: 8px 0;">ID da Transacao</td>
+                <td style="color: #999; font-size: 14px; padding: 8px 0;">ID da Transação</td>
                 <td style="color: #333; font-size: 14px; text-align: right; padding: 8px 0;">{{ $transactionId }}</td>
             </tr>
         </table>

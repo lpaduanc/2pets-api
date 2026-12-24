@@ -172,7 +172,7 @@ final class QuoteService
                 'quote_status' => QuoteStatus::SENT,
                 'sent_at' => now(),
                 'viewed_at' => null,
-                'valid_until' => $quote->valid_until ?? today()->addDays(self::DEFAULT_VALIDITY_DAYS),
+                'valid_until' => $quote->valid_until ?? \App\Support\BusinessClock::today()->addDays(self::DEFAULT_VALIDITY_DAYS),
             ])->save();
 
             $token = $this->tokens->issue($quote);
@@ -354,6 +354,8 @@ final class QuoteService
                 $this->tokens->consume($quote);
             }
 
+            // Pagamento parcial na conversão deixa a venda em aberto, como no PDV: o fiado só é
+            // julgado ao concluir (`SaleCompletionService`).
             foreach ($receipts as $receipt) {
                 $this->sales->registerReceipt($sale, $user, $receipt);
                 $sale->refresh();
@@ -454,6 +456,7 @@ final class QuoteService
             ->map(fn ($line) => [$line->service, (float) $line->quantity, (float) $line->unit_price, null])
             ->concat($appointment->charges()->whereNotNull('service_id')->with('service')->get()
                 ->map(fn ($charge) => [$charge->service, (float) $charge->quantity, (float) $charge->unit_price, $charge->description]));
+        $appointmentId = $appointment->id;
 
         foreach ($lines as [$service, $quantity, $unitPrice, $description]) {
             if ($service === null) {
@@ -466,6 +469,9 @@ final class QuoteService
                 'quantity' => $quantity > 0 ? $quantity : 1,
                 'unit_price' => $unitPrice,
                 'description' => $description,
+                // Item nascido do agendamento: os insumos saem pela conclusão dele, não pela
+                // venda que a conversão criar (PLANO 1.3) — o vínculo segue na cópia dos itens.
+                'appointment_id' => $appointmentId,
             ];
 
             try {

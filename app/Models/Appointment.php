@@ -47,6 +47,12 @@ class Appointment extends Model
         // Item 21 do backlog gap-simplesvet — "fila do dia". Rótulo de fila é derivado do
         // par (status, checked_in_at), sem um `queue_status` paralelo.
         'checked_in_at',
+        // PLANO 2.7 — sessão de pacote agendada (próximo/último agendamento do pacote).
+        'sold_package_id',
+        // PLANO 3.1 — ocorrência de série recorrente.
+        'series_id',
+        'occurrence_index',
+        'is_exception',
     ];
 
     protected $casts = [
@@ -60,8 +66,11 @@ class Appointment extends Model
         'requires_confirmation' => 'boolean',
         'confirmed_at' => 'datetime',
         'cancelled_at' => 'datetime',
+        'completed_at' => 'datetime',
         'deposit_amount' => 'decimal:2',
         'checked_in_at' => 'datetime',
+        'occurrence_index' => 'integer',
+        'is_exception' => 'boolean',
     ];
 
     /**
@@ -170,6 +179,11 @@ class Appointment extends Model
      * docs/atendimento-veterinario/09-faturamento-do-atendimento.md §13.2) — substitui
      * `service_id` (FK única, deprecada) quando o agendamento tem mais de um item.
      */
+    public function series(): BelongsTo
+    {
+        return $this->belongsTo(AppointmentSeries::class, 'series_id');
+    }
+
     public function services(): HasMany
     {
         return $this->hasMany(AppointmentService::class);
@@ -179,6 +193,12 @@ class Appointment extends Model
      * Linhas de cobrança lançadas durante o atendimento (contrato §13.3) — a "conta"
      * em aberto enquanto o atendimento está `in_progress` e a fatura não foi paga.
      */
+    /** Leva e traz do agendamento (PLANO 3.7). */
+    public function transport(): HasOne
+    {
+        return $this->hasOne(PetTransport::class);
+    }
+
     public function charges(): HasMany
     {
         return $this->hasMany(AppointmentCharge::class);
@@ -196,7 +216,7 @@ class Appointment extends Model
      */
     public function scopeToday($query)
     {
-        $today = today();
+        $today = \App\Support\BusinessClock::today();
 
         return $query->where('appointment_date', '>=', $today)
             ->where('appointment_date', '<', $today->copy()->addDay());
@@ -204,7 +224,7 @@ class Appointment extends Model
 
     public function scopeUpcoming($query)
     {
-        return $query->where('appointment_date', '>=', today())
+        return $query->where('appointment_date', '>=', \App\Support\BusinessClock::today())
             ->whereIn('status', ['scheduled', 'confirmed', 'pending']);
     }
 

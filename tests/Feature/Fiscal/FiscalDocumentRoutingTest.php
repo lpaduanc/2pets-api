@@ -44,6 +44,12 @@ class FiscalDocumentRoutingTest extends TestCase
 
         $this->assertCount(1, $documents);
         $this->assertSame('nfce', $documents[0]['kind']);
+
+        // A lista mostra o número da venda que aparece em Vendas, não o id interno.
+        $saleNumber = \App\Models\Sale::findOrFail($saleId)->number;
+        $this->getJson('/api/professional/fiscal-documents')
+            ->assertOk()
+            ->assertJsonPath('data.0.sale_number', $saleNumber);
     }
 
     public function test_a_resale_sale_always_emits_nfe_never_nfce_even_in_person(): void
@@ -85,7 +91,7 @@ class FiscalDocumentRoutingTest extends TestCase
         $saleId = $this->paidSale(services: [60]);
         $documentId = $this->issue($saleId)[0]['id'];
 
-        $this->postJson("/api/professional/fiscal-documents/{$documentId}/cancel", ['reason' => 'Duplicada'])
+        $this->postJson("/api/professional/fiscal-documents/{$documentId}/cancel", ['reason' => 'Nota emitida em duplicidade'])
             ->assertOk()
             ->assertJsonPath('data.status', 'cancelled');
 
@@ -101,9 +107,9 @@ class FiscalDocumentRoutingTest extends TestCase
         $saleId = $this->paidSale(services: [60]);
         $documentId = $this->issue($saleId)[0]['id'];
 
-        $this->postJson("/api/professional/fiscal-documents/{$documentId}/cancel", ['reason' => 'Duplicada'])->assertOk();
+        $this->postJson("/api/professional/fiscal-documents/{$documentId}/cancel", ['reason' => 'Nota emitida em duplicidade'])->assertOk();
 
-        $this->postJson("/api/professional/fiscal-documents/{$documentId}/cancel", ['reason' => 'De novo'])
+        $this->postJson("/api/professional/fiscal-documents/{$documentId}/cancel", ['reason' => 'Cancelando de novo a mesma nota'])
             ->assertStatus(422);
     }
 
@@ -153,10 +159,17 @@ class FiscalDocumentRoutingTest extends TestCase
         return $saleId;
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * Emite como o DONO: `paidSale()` deixa a recepcionista autenticada (é ela quem opera o
+     * caixa), mas emitir/cancelar documento fiscal é só do owner (`fiscal-documents.issue`).
+     * As chamadas seguintes do teste (reemissão, cancelamento) seguem como owner.
+     *
+     * @return list<array<string, mixed>>
+     */
     private function issue(int $saleId): array
     {
-        return $this->postJson("/api/professional/sales/{$saleId}/fiscal-documents")
+        return $this->actingAs($this->owner, 'sanctum')
+            ->postJson("/api/professional/sales/{$saleId}/fiscal-documents")
             ->assertCreated()
             ->json('data');
     }

@@ -5,6 +5,7 @@ namespace App\Notifications;
 use App\Models\Pet;
 use App\Models\User;
 use App\Notifications\Support\FrontendRoute;
+use App\Support\Audit\AuditFieldLabels;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -56,9 +57,9 @@ class PetUpdatedByVet extends Notification implements ShouldQueue
             ->line($title);
 
         // Add context bullets when we have them — keeps the mail useful instead of noisy.
-        if (! empty($this->payload['field_summary']) && is_array($this->payload['field_summary'])) {
-            $fields = collect($this->payload['field_summary'])->take(6)->implode(', ');
-            $mail->line("Campos alterados: {$fields}.");
+        $changedLabels = AuditFieldLabels::inlineLabels($this->payload['field_summary'] ?? []);
+        if ($changedLabels !== []) {
+            $mail->line('Campos alterados: '.implode(', ', array_slice($changedLabels, 0, 6)).'.');
         }
         if (! empty($this->payload['resource_type'])) {
             $mail->line("Tipo de registro: {$this->resourceLabel($this->payload['resource_type'])}.");
@@ -132,7 +133,7 @@ class PetUpdatedByVet extends Notification implements ShouldQueue
             'surgeries' => 'cirurgia',
             'exams' => 'exame',
             'hospitalizations' => 'internação',
-            default => $type,
+            default => 'registro de saúde',
         };
     }
 }

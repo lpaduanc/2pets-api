@@ -12,6 +12,7 @@ use App\Models\SaleReceipt;
 use App\Models\User;
 use App\Services\Commercial\CommercialScopeResolver;
 use App\Services\Invoice\VisibleInvoicesQuery;
+use App\Support\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -61,9 +62,13 @@ final class FinancialOverviewService
         $saleReceived = round((float) $receipts->sum('amount'), 2);
         $byItemType = $this->receivedByItemType($receipts);
 
-        $pendingInvoices = $this->invoiceQuery($user)->where('status', InvoiceStatus::PENDING->value)->get(['id', 'total', 'due_date', 'status']);
+        $pendingInvoices = $this->invoiceQuery($user)->where('status', InvoiceStatus::PENDING->value)
+            ->with('payments:id,invoice_id,status,amount')->get(['id', 'total', 'due_date', 'status']);
         $overdueInvoices = $pendingInvoices->filter(fn (Invoice $invoice): bool => $invoice->isOverdue());
         $openInvoices = $pendingInvoices->reject(fn (Invoice $invoice): bool => $invoice->isOverdue());
+
+        // Saldo, e não total: adiantamento e sinal já pagos não são mais dívida do cliente.
+        $openInvoicesDue = $this->balanceDue($openInvoices);
 
         $openSales = $this->openSalesQuery($user)->get(['id', 'total', 'paid_amount']);
         $openSalesDue = round((float) $openSales->sum(fn (Sale $sale): float => $sale->amountDue()), 2);
@@ -79,18 +84,19 @@ final class FinancialOverviewService
                 'sales_count' => $receipts->pluck('sale_id')->unique()->count(),
                 'sales_products' => $byItemType['product'],
                 'sales_services' => $byItemType['service'],
+                'sales_surcharge' => $byItemType['surcharge'],
                 'by_payment_method' => $this->receivedByPaymentMethod($receipts, $paidInvoices),
             ],
             'pending' => [
-                'total' => round((float) $openInvoices->sum('total') + $openSalesDue, 2),
+                'total' => round($openInvoicesDue + $openSalesDue, 2),
                 'count' => $openInvoices->count() + $openSales->count(),
-                'invoices' => round((float) $openInvoices->sum('total'), 2),
+                'invoices' => $openInvoicesDue,
                 'invoices_count' => $openInvoices->count(),
                 'sales' => $openSalesDue,
                 'sales_count' => $openSales->count(),
             ],
             'overdue' => [
-                'total' => round((float) $overdueInvoices->sum('total'), 2),
+                'total' => $this->balanceDue($overdueInvoices),
                 'count' => $overdueInvoices->count(),
             ],
         ];
@@ -117,7 +123,7 @@ final class FinancialOverviewService
 
         if ($invoiceQuery !== null) {
             $rows = $rows->concat(
-                $invoiceQuery->with(['client:id,name', 'appointment.pet:id,name'])
+                $invoiceQuery->with(['client:id,name', 'appointment.pet:id,name', 'payments:id,invoice_id,status,amount'])
                     ->orderByDesc('issue_date')->orderByDesc('id')
                     ->limit($window)->get()
                     ->map(fn (Invoice $invoice): array => $this->invoiceRow($invoice))
@@ -162,6 +168,12 @@ final class FinancialOverviewService
 
     // ------------------------------------------------------------------
 
+    /** @param  Collection<int, Invoice>  $invoices */
+    private function balanceDue(Collection $invoices): float
+    {
+        return Money::sum($invoices->map(fn (Invoice $invoice): float => $invoice->balanceDue()))->toFloat();
+    }
+
     private function invoiceQuery(User $user): Builder
     {
         return $this->invoices->forUser($user);
@@ -169,7 +181,9 @@ final class FinancialOverviewService
 
     private function receiptsQuery(User $user, CarbonImmutable $from, CarbonImmutable $to): Builder
     {
+        // Recebimento estornado (PLANO 2.3) não é dinheiro recebido.
         return SaleReceipt::query()
+            ->active()
             ->whereBetween('received_at', [$from->startOfDay(), $to->endOfDay()])
             ->whereHas('sale', fn (Builder $sale) => $this->scope->scopeQuery($sale, $user)
                 ->where('kind', SaleKind::SALE->value)
@@ -196,9 +210,9 @@ final class FinancialOverviewService
             ->when($status === 'paid', fn (Builder $q) => $q->where('status', InvoiceStatus::PAID->value))
             ->when($status === 'cancelled', fn (Builder $q) => $q->where('status', InvoiceStatus::CANCELLED->value))
             ->when($status === 'pending', fn (Builder $q) => $q->where('status', InvoiceStatus::PENDING->value)
-                ->where(fn (Builder $due) => $due->whereNull('due_date')->orWhereDate('due_date', '>=', now()->toDateString())))
+                ->where(fn (Builder $due) => $due->whereNull('due_date')->orWhereDate('due_date', '>=', \App\Support\BusinessClock::todayString())))
             ->when($status === 'overdue', fn (Builder $q) => $q->where('status', InvoiceStatus::PENDING->value)
-                ->whereDate('due_date', '<', now()->toDateString()))
+                ->whereDate('due_date', '<', \App\Support\BusinessClock::todayString()))
             ->when($filters['from'] ?? null, fn (Builder $q, CarbonImmutable $from) => $q->whereDate('issue_date', '>=', $from->toDateString()))
             ->when($filters['to'] ?? null, fn (Builder $q, CarbonImmutable $to) => $q->whereDate('issue_date', '<=', $to->toDateString()))
             ->when($filters['search'] ?? null, fn (Builder $q, string $term) => $q->where(fn (Builder $inner) => $inner
@@ -306,12 +320,15 @@ final class FinancialOverviewService
      * exatamente este rateio para gerar o lançamento de receita — duas contas de desconto
      * divergentes para a mesma venda seria pior que o acoplamento.
      *
+     * O acréscimo de repasse da taxa de cartão (plano 1.1) fica FORA: não é produto nem serviço,
+     * e somá-lo aqui inflaria as duas partes (e a receita/documento fiscal que derivam delas).
+     *
      * @return array{product: float, service: float}
      */
     public function saleTotalsByItemType(Sale $sale): array
     {
         $subtotal = (float) $sale->subtotal;
-        $factor = $subtotal > 0 ? (float) $sale->total / $subtotal : 0.0;
+        $factor = $subtotal > 0 ? $sale->totalWithoutSurchargeMoney()->toFloat() / $subtotal : 0.0;
 
         $product = (float) $sale->items->where('sellable_type', Product::class)->sum('total') * $factor;
         $service = (float) $sale->items->where('sellable_type', '!=', Product::class)->sum('total') * $factor;
@@ -324,27 +341,34 @@ final class FinancialOverviewService
      * na venda de cada recebimento.
      *
      * @param  Collection<int, SaleReceipt>  $receipts
-     * @return array{product: float, service: float}
+     * @return array{product: float, service: float, surcharge: float}
      */
     private function receivedByItemType(Collection $receipts): array
     {
         $product = 0.0;
         $service = 0.0;
 
+        $surcharge = Money::zero();
+
         foreach ($receipts as $receipt) {
             $sale = $receipt->sale;
-            $total = (float) $sale->total;
+            // Só a parte-base do recebimento se divide entre produto e serviço; o acréscimo de
+            // repasse (plano 1.1) é devolvido à parte, para produto + serviço + acréscimo = recebido.
+            $total = $sale->totalWithoutSurchargeMoney()->toFloat();
+            $receiptSurcharge = Money::of($receipt->surcharge_amount);
+            $surcharge = $surcharge->plus($receiptSurcharge);
 
             if ($total <= 0) {
                 continue;
             }
 
             $byType = $this->saleTotalsByItemType($sale);
-            $product += (float) $receipt->amount * ($byType['product'] / $total);
-            $service += (float) $receipt->amount * ($byType['service'] / $total);
+            $base = Money::of($receipt->amount)->minus($receiptSurcharge)->toFloat();
+            $product += $base * ($byType['product'] / $total);
+            $service += $base * ($byType['service'] / $total);
         }
 
-        return ['product' => round($product, 2), 'service' => round($service, 2)];
+        return ['product' => round($product, 2), 'service' => round($service, 2), 'surcharge' => $surcharge->toFloat()];
     }
 
     /**

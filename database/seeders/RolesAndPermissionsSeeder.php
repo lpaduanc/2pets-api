@@ -167,6 +167,12 @@ class RolesAndPermissionsSeeder extends Seeder
             'professional.clients.view',
             'professional.clients.manage',
 
+            // --- Organização ---
+            // Dados cadastrais da empresa (razão social, CNPJ, endereço do emitente fiscal) —
+            // `professional/organization`. Só os papéis de dono; a rota ainda exige o cargo
+            // OWNER naquela organização (`OrganizationPolicy::manageCompanyProfile`).
+            'organization.manage',
+
             // --- Pet Card ---
             'pet-card.view',
             'pet-card.generate-qr',
@@ -217,6 +223,9 @@ class RolesAndPermissionsSeeder extends Seeder
             'fiscal-documents.issue',
             'fiscal-documents.cancel',
             'fiscal-settings.manage',
+            // Fase 4 fiscal (docs/gap-petflow/specs/fase4-fiscal-sem-envio.md §3.7): inutilizar
+            // faixa de numeração junto à SEFAZ. Mesmos papéis de `fiscal-documents.cancel`.
+            'fiscal-numbers.invalidate',
 
             // --- Comercial (comissão, pacotes de serviço, lista de preços) ---
             'commissions.view.own',
@@ -266,6 +275,34 @@ class RolesAndPermissionsSeeder extends Seeder
             // --- Repasse a parceiro terceiro (item 09, achado desta passada final — não
             // havia permissão própria; ver docs/gap-simplesvet/contratos/09-contrato-api.md) ---
             'partner-payouts.manage',
+            // Precificação (docs/gap-petflow/PLANO.md, 1.4): marcar a linha da venda como brinde,
+            // cortesia ou retorno (líquido zero). Não é ato clínico: o dono pode conceder por
+            // exceção ao membro. Na venda de organização vale o cargo NAQUELA organização
+            // (`CourtesyAuthorizer`). Vender abaixo do custo, por si, não tem permissão que libere.
+            'sales.grant_courtesy',
+            // Rentabilidade por item de venda (docs/gap-petflow/PLANO.md, 1.5): mostra custo, taxa,
+            // imposto, comissão e margem. Recepção não vê custo; o dono concede por exceção ao
+            // membro (não é ato clínico). Julgada pelo cargo na organização da venda.
+            'reports.profitability',
+            // Estorno de UM recebimento (docs/gap-petflow/PLANO.md, 2.3): devolve dinheiro do caixa e
+            // tira a venda de "paga". Gestão; o dono concede por exceção ao membro (não é ato
+            // clínico). Julgada pelo cargo na organização da venda.
+            'sales.cancel_receipt',
+            // Antecipação de recebíveis (docs/gap-petflow/PLANO.md, 2.1): decisão financeira de
+            // gestão (custo financeiro). Concedível por exceção ao membro.
+            'finance.anticipation',
+            // Desconto nos encargos de atraso do crediário (PLANO 2.2): abre mão de receita.
+            // Gestão; concedível por exceção ao membro.
+            'finance.credit_fee_discount',
+            // Prorrogar a validade de pacote vendido (PLANO 2.7): mexe no direito do cliente e
+            // na receita diferida. Gestão; concedível por exceção ao membro. Fica no log.
+            'packages.extend_validity',
+            // Cadastrar metas de venda (PLANO 2.5). Ver o andamento exige `reports.dre.view`
+            // (valores de venda). Gestão; concedível por exceção ao membro.
+            'sales-goals.manage',
+            // Promoções do PDV (PLANO 3.2): mexe no preço de venda. Gestão; concedível por
+            // exceção ao membro.
+            'promotions.manage',
 
             // --- Importação de dados (item 26) ---
             'data.import',
@@ -273,6 +310,13 @@ class RolesAndPermissionsSeeder extends Seeder
             // --- Auditoria / impersonação (item 22) ---
             'audit-log.view.any',
             'impersonation.manage',
+
+            // --- 2pets Admin (backoffice) — ver App\Enums\BackofficePermission ---
+            'backoffice.users.view',
+            'backoffice.users.manage',
+            'backoffice.users.create',
+            'backoffice.catalog.manage',
+            'backoffice.team.manage',
         ];
 
         // Create all permissions for the 'web' guard
@@ -361,7 +405,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'reports.dre.view', 'reports.cash-flow.view',
             'acquirer-settlements.view', 'acquirer-settlements.manage',
             'client-account.view.own', 'client-account.manage',
-            'fiscal-documents.view', 'fiscal-documents.issue', 'fiscal-documents.cancel', 'fiscal-settings.manage',
+            'fiscal-documents.view', 'fiscal-documents.issue', 'fiscal-documents.cancel', 'fiscal-settings.manage', 'fiscal-numbers.invalidate',
             'commissions.view.own', 'commissions.rule.manage',
             'service-packages.view', 'service-packages.manage',
             'price-lists.view', 'price-lists.manage',
@@ -380,6 +424,22 @@ class RolesAndPermissionsSeeder extends Seeder
             // população de `financial-accounts.manage`/`fiscal-documents.issue` acima (owner,
             // ou o próprio profissional sem organização).
             'partner-payouts.manage',
+            // PLANO 1.4: brinde/cortesia/retorno é decisão de gestão (ver o catálogo acima).
+            'sales.grant_courtesy',
+            // PLANO 1.5: rentabilidade (custo e margem) é de gestão.
+            'reports.profitability',
+            // PLANO 2.3: estorno de recebimento é de gestão.
+            'sales.cancel_receipt',
+            // PLANO 2.1: antecipação de recebíveis é decisão financeira de gestão.
+            'finance.anticipation',
+            // PLANO 2.2: desconto de encargo do crediário é de gestão.
+            'finance.credit_fee_discount',
+            // PLANO 2.7: prorrogar validade de pacote é de gestão.
+            'packages.extend_validity',
+            // PLANO 2.5: metas de venda são de gestão.
+            'sales-goals.manage',
+            // PLANO 3.2: promoções são de gestão.
+            'promotions.manage',
         ]);
 
         // 3. Clinic Owner
@@ -436,7 +496,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'reports.dre.view', 'reports.cash-flow.view',
             'acquirer-settlements.view', 'acquirer-settlements.manage',
             'client-account.view.any', 'client-account.manage',
-            'fiscal-documents.view', 'fiscal-documents.issue', 'fiscal-documents.cancel', 'fiscal-settings.manage',
+            'fiscal-documents.view', 'fiscal-documents.issue', 'fiscal-documents.cancel', 'fiscal-settings.manage', 'fiscal-numbers.invalidate',
+            'organization.manage',
             'commissions.view.any', 'commissions.rule.manage',
             'service-packages.view', 'service-packages.manage',
             'price-lists.view', 'price-lists.manage',
@@ -452,6 +513,22 @@ class RolesAndPermissionsSeeder extends Seeder
             'catalog.manage',
             'data.import',
             'partner-payouts.manage',
+            // PLANO 1.4: brinde/cortesia/retorno é decisão de gestão (ver o catálogo acima).
+            'sales.grant_courtesy',
+            // PLANO 1.5: rentabilidade (custo e margem) é de gestão.
+            'reports.profitability',
+            // PLANO 2.3: estorno de recebimento é de gestão.
+            'sales.cancel_receipt',
+            // PLANO 2.1: antecipação de recebíveis é decisão financeira de gestão.
+            'finance.anticipation',
+            // PLANO 2.2: desconto de encargo do crediário é de gestão.
+            'finance.credit_fee_discount',
+            // PLANO 2.7: prorrogar validade de pacote é de gestão.
+            'packages.extend_validity',
+            // PLANO 2.5: metas de venda são de gestão.
+            'sales-goals.manage',
+            // PLANO 3.2: promoções são de gestão.
+            'promotions.manage',
         ]);
 
         // 4. Clinic Vet (employee)
@@ -538,7 +615,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'reports.dre.view', 'reports.cash-flow.view',
             'acquirer-settlements.view', 'acquirer-settlements.manage',
             'client-account.view.any', 'client-account.manage',
-            'fiscal-documents.view', 'fiscal-documents.issue', 'fiscal-documents.cancel', 'fiscal-settings.manage',
+            'fiscal-documents.view', 'fiscal-documents.issue', 'fiscal-documents.cancel', 'fiscal-settings.manage', 'fiscal-numbers.invalidate',
+            'organization.manage',
             'commissions.view.any', 'commissions.rule.manage',
             'service-packages.view', 'service-packages.manage',
             'price-lists.view', 'price-lists.manage',
@@ -551,6 +629,22 @@ class RolesAndPermissionsSeeder extends Seeder
             'catalog.manage',
             'data.import',
             'partner-payouts.manage',
+            // PLANO 1.4: brinde/cortesia/retorno é decisão de gestão (ver o catálogo acima).
+            'sales.grant_courtesy',
+            // PLANO 1.5: rentabilidade (custo e margem) é de gestão.
+            'reports.profitability',
+            // PLANO 2.3: estorno de recebimento é de gestão.
+            'sales.cancel_receipt',
+            // PLANO 2.1: antecipação de recebíveis é decisão financeira de gestão.
+            'finance.anticipation',
+            // PLANO 2.2: desconto de encargo do crediário é de gestão.
+            'finance.credit_fee_discount',
+            // PLANO 2.7: prorrogar validade de pacote é de gestão.
+            'packages.extend_validity',
+            // PLANO 2.5: metas de venda são de gestão.
+            'sales-goals.manage',
+            // PLANO 3.2: promoções são de gestão.
+            'promotions.manage',
         ]);
 
         // 6. Petshop Staff
@@ -623,7 +717,11 @@ class RolesAndPermissionsSeeder extends Seeder
             'impersonation.manage',
         ]);
 
-        // 8. Super Admin — gets ALL permissions
+        // 8. Suporte do 2pets Admin — sem permissão pelo papel: cada membro da equipe recebe as
+        // suas diretamente (tela "Equipe"), ver App\Enums\BackofficeRole.
+        Role::findOrCreate('support', 'web');
+
+        // 9. Super Admin — gets ALL permissions
         $superAdmin = Role::findOrCreate('super_admin', 'web');
         $superAdmin->syncPermissions(Permission::all());
     }

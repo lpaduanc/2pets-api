@@ -172,15 +172,13 @@ class InvoiceLifecycleTest extends TestCase
     }
 
     /**
-     * `PaymentService::markInvoiceAsPaidManually` reaproveita o `Payment` `pending` já
-     * vinculado à fatura (ex.: uma tentativa de PIX que não foi concluída) em vez de criar
-     * uma segunda linha para o mesmo lançamento — era isso que duplicava `Payment` a cada
-     * `mark-as-paid`.
+     * O recebimento no balcão é outra linha: sobrescrever a do gateway apagava o id da cobrança, e
+     * um Pix pago depois não era encontrado. (Sem token do gateway, a cobrança só fica aberta.)
      */
-    public function test_mark_as_paid_reuses_an_existing_pending_payment_instead_of_duplicating(): void
+    public function test_mark_as_paid_keeps_the_gateway_payment_and_records_the_manual_one_apart(): void
     {
         $invoice = $this->makeInvoice('pending');
-        $pendingPayment = Payment::create([
+        $gatewayPayment = Payment::create([
             'invoice_id' => $invoice->id,
             'user_id' => $this->tutor->id,
             'gateway' => 'mercadopago',
@@ -191,35 +189,32 @@ class InvoiceLifecycleTest extends TestCase
         ]);
         Sanctum::actingAs($this->vet);
 
-        $response = $this->postJson("/api/professional/invoices/{$invoice->id}/mark-as-paid", [
+        $this->postJson("/api/professional/invoices/{$invoice->id}/mark-as-paid", [
             'method' => 'cash',
             'notes' => 'Pago no balcão',
-        ]);
+        ])->assertOk()->assertJsonPath('data.status', 'paid');
 
-        $response->assertOk()->assertJsonPath('data.status', 'paid');
-        $this->assertSame(1, Payment::where('invoice_id', $invoice->id)->count());
+        $kept = $gatewayPayment->fresh();
+        $this->assertSame(['mercadopago', 'mp-123', 'pix'], [$kept->gateway, $kept->gateway_payment_id, $kept->method]);
 
-        $reused = $pendingPayment->fresh();
-        $this->assertSame('manual', $reused->gateway);
-        $this->assertSame('cash', $reused->method);
-        $this->assertSame('paid', $reused->status);
-        $this->assertNotNull($reused->paid_at);
+        $manual = Payment::where('invoice_id', $invoice->id)->where('gateway', 'manual')->sole();
+        $this->assertSame(['cash', 'paid'], [$manual->method, $manual->status]);
+        $this->assertNotNull($manual->paid_at);
     }
 
-    /** Mais de um `Payment` não finalizado vinculado à fatura: reaproveita o mais recente. */
-    public function test_mark_as_paid_reuses_the_most_recent_non_final_payment(): void
+    public function test_mark_as_paid_does_not_touch_earlier_unfinished_attempts(): void
     {
         $invoice = $this->makeInvoice('pending');
-        $older = $this->makePaymentAt($invoice, 'failed', now()->subMinutes(10));
-        $newer = $this->makePaymentAt($invoice, 'pending', now());
+        $failed = $this->makePaymentAt($invoice, 'failed', now()->subMinutes(10));
+        $pending = $this->makePaymentAt($invoice, 'pending', now());
         Sanctum::actingAs($this->vet);
 
         $this->postJson("/api/professional/invoices/{$invoice->id}/mark-as-paid", ['method' => 'cash'])
             ->assertOk();
 
-        $this->assertSame(2, Payment::where('invoice_id', $invoice->id)->count());
-        $this->assertSame('paid', $newer->fresh()->status);
-        $this->assertSame('failed', $older->fresh()->status);
+        $this->assertSame(1, Payment::where('invoice_id', $invoice->id)->where('status', 'paid')->count());
+        $this->assertSame('failed', $failed->fresh()->status);
+        $this->assertSame('pending', $pending->fresh()->status);
     }
 
     /**
@@ -473,11 +468,14 @@ class InvoiceLifecycleTest extends TestCase
     }
 
     /**
-     * @param  array<int, array<string, mixed>>  $items
+     * `null` = um item padrão; `[]` = fatura sem item nenhum (com `?:` os dois viravam a
+     * mesma coisa e o teste de "emitir sem itens" emitia uma fatura com item).
+     *
+     * @param  array<int, array<string, mixed>>|null  $items
      */
-    private function makeInvoice(string $status, array $items = [], ?int $organizationId = null): Invoice
+    private function makeInvoice(string $status, ?array $items = null, ?int $organizationId = null): Invoice
     {
-        $items = $items ?: [['description' => 'Consulta', 'quantity' => 1, 'unit_price' => 150, 'total' => 150]];
+        $items ??= [['description' => 'Consulta', 'quantity' => 1, 'unit_price' => 150, 'total' => 150]];
 
         return Invoice::create([
             'professional_id' => $this->vet->id,

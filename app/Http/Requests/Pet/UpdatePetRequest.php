@@ -59,7 +59,7 @@ class UpdatePetRequest extends FormRequest
             'species' => ['sometimes', 'required', 'in:dog,cat,bird,reptile,rodent,fish,other'],
             'breed' => ['nullable', 'string', 'max:255'],
             'breed_id' => ['nullable', 'integer', 'exists:breeds,id'],
-            'birth_date' => ['nullable', 'date', 'before_or_equal:today'],
+            'birth_date' => ['nullable', 'date', 'before_or_equal:'.\App\Support\BusinessClock::todayString()],
             'gender' => ['sometimes', 'required', 'in:male,female,unknown'],
 
             'weight' => ['nullable', 'numeric', 'min:0', 'max:200'],
@@ -72,6 +72,7 @@ class UpdatePetRequest extends FormRequest
             'neutered' => ['nullable', 'boolean'],
             'is_neutered' => ['nullable', 'in:yes,no,in_progress'],
             'microchip_number' => ['nullable', 'string', 'max:100'],
+            'animal_registry_number' => ['nullable', 'string', 'max:50'],
 
             'blood_type' => ['nullable', 'string', 'max:50'],
             'allergies' => ['nullable'],
@@ -129,9 +130,9 @@ class UpdatePetRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'species.in' => 'Especie invalida.',
-            'gender.in' => 'Sexo invalido.',
-            'birth_date.before_or_equal' => 'A data de nascimento nao pode ser no futuro.',
+            'species.in' => 'Espécie inválida.',
+            'gender.in' => 'Sexo inválido.',
+            'birth_date.before_or_equal' => 'A data de nascimento não pode ser no futuro.',
             'weight.min' => 'O peso deve ser um valor positivo.',
         ];
     }

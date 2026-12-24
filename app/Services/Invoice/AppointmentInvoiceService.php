@@ -2,6 +2,7 @@
 
 namespace App\Services\Invoice;
 
+use App\Enums\BookingSource;
 use App\Enums\InvoiceStatus;
 use App\Models\Appointment;
 use App\Models\AppointmentCharge;
@@ -10,6 +11,7 @@ use App\Models\Invoice;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -23,7 +25,10 @@ use Illuminate\Support\Str;
  */
 final class AppointmentInvoiceService
 {
-    public function __construct(private readonly InvoiceTotalsCalculator $totalsCalculator) {}
+    public function __construct(
+        private readonly InvoiceTotalsCalculator $totalsCalculator,
+        private readonly DepositInvoiceLinker $depositLinker,
+    ) {}
 
     /**
      * Chamado só por `ConsultationService::start()`. Idempotente: uma segunda chamada no
@@ -39,6 +44,7 @@ final class AppointmentInvoiceService
             return $existing;
         }
 
+        $this->ensureBookedServiceLine($appointment);
         $items = $this->buildItems($appointment);
 
         if (empty($items)) {
@@ -46,6 +52,27 @@ final class AppointmentInvoiceService
         }
 
         return $this->createInvoice($appointment, $items);
+    }
+
+    /**
+     * Agendamento feito pelo tutor antes de `BookingService` gravar a pivô: só tem `service_id`, e o
+     * atendimento não gerava fatura nenhuma (invariante 11). O do profissional não entra: ali, não
+     * ter linha pode ser escolha dele. Linha já removida (`withTrashed`) também não volta.
+     */
+    private function ensureBookedServiceLine(Appointment $appointment): void
+    {
+        $isTutorBooking = $appointment->booking_source === BookingSource::CLIENT->value;
+
+        if (! $isTutorBooking || $appointment->service === null || $appointment->services()->withTrashed()->exists()) {
+            return;
+        }
+
+        $appointment->services()->create([
+            'service_id' => $appointment->service_id,
+            'quantity' => 1,
+            'unit_price' => $appointment->service->price,
+        ]);
+        $appointment->unsetRelation('services');
     }
 
     /**
@@ -136,21 +163,18 @@ final class AppointmentInvoiceService
     {
         $totals = $this->totalsCalculator->recalculate($items, 0.0, 0.0);
         $appointment->loadMissing('pet', 'professional');
-        $issueDate = Carbon::today();
+        $issueDate = Carbon::parse(\App\Support\BusinessClock::todayString());
 
         try {
-            return Invoice::create([
-                ...$totals,
-                'professional_id' => $appointment->professional_id,
-                'organization_id' => $appointment->professional?->activeOrganizationId(),
-                // Invariante 7 do contrato: pagador é sempre o dono do pet, nunca aceito de payload.
-                'client_id' => $appointment->pet->user_id,
-                'appointment_id' => $appointment->id,
-                'invoice_number' => 'INV-'.strtoupper(Str::random(8)),
-                'issue_date' => $issueDate,
-                'due_date' => $issueDate,
-                'status' => InvoiceStatus::PENDING->value,
-            ]);
+            return DB::transaction(function () use ($appointment, $totals, $issueDate): Invoice {
+                // Trava que o pagamento do sinal também pega (ver `DepositInvoiceLinker`).
+                Appointment::query()->whereKey($appointment->id)->lockForUpdate()->value('id');
+
+                $invoice = $this->storeInvoice($appointment, $totals, $issueDate);
+                $this->depositLinker->link($appointment);
+
+                return $invoice;
+            });
         } catch (QueryException $exception) {
             if ($exception->getCode() !== '23505') {
                 throw $exception;
@@ -158,5 +182,22 @@ final class AppointmentInvoiceService
 
             return Invoice::where('appointment_id', $appointment->id)->firstOrFail();
         }
+    }
+
+    /** @param  array<string, mixed>  $totals */
+    private function storeInvoice(Appointment $appointment, array $totals, Carbon $issueDate): Invoice
+    {
+        return Invoice::create([
+            ...$totals,
+            'professional_id' => $appointment->professional_id,
+            'organization_id' => $appointment->professional?->activeOrganizationId(),
+            // Invariante 7 do contrato: pagador é sempre o dono do pet, nunca aceito de payload.
+            'client_id' => $appointment->pet->user_id,
+            'appointment_id' => $appointment->id,
+            'invoice_number' => 'INV-'.strtoupper(Str::random(8)),
+            'issue_date' => $issueDate,
+            'due_date' => $issueDate,
+            'status' => InvoiceStatus::PENDING->value,
+        ]);
     }
 }

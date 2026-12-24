@@ -18,11 +18,20 @@ use App\Http\Controllers\Api\Commercial\CommissionSettlementController;
 use App\Http\Controllers\Api\Commercial\FinancialAccountController;
 use App\Http\Controllers\Api\Commercial\PartnerPayoutController;
 use App\Http\Controllers\Api\Commercial\PaymentMethodController;
+use App\Http\Controllers\Api\Commercial\PaymentMethodFeeTierController;
 use App\Http\Controllers\Api\Commercial\PriceListController;
+use App\Http\Controllers\Api\Commercial\PricingSimulationController;
 use App\Http\Controllers\Api\Commercial\ProductController;
 use App\Http\Controllers\Api\Commercial\ProductGroupController;
 use App\Http\Controllers\Api\Commercial\QuoteController;
+use App\Http\Controllers\Api\Commercial\ReceiptSimulationController;
+use App\Http\Controllers\Api\Commercial\ReceivableController;
+use App\Http\Controllers\Api\Commercial\SaleCompletionController;
 use App\Http\Controllers\Api\Commercial\SaleController;
+use App\Http\Controllers\Api\Commercial\SaleFinalizationController;
+use App\Http\Controllers\Api\Commercial\SaleItemCourtesyController;
+use App\Http\Controllers\Api\Commercial\SaleProfitabilityController;
+use App\Http\Controllers\Api\Commercial\SaleReceiptCancellationController;
 use App\Http\Controllers\Api\Commercial\ServicePackageController;
 use App\Http\Controllers\Api\Commercial\SoldPackageController;
 use App\Http\Controllers\Api\ConsultationController;
@@ -61,6 +70,7 @@ use App\Http\Controllers\Api\MedicalRecordAttachmentController;
 use App\Http\Controllers\Api\MedicalRecordController;
 use App\Http\Controllers\Api\MedicalRecordPetDataController;
 use App\Http\Controllers\Api\MedicalRecordReadController;
+use App\Http\Controllers\Api\MedicationDoseController;
 use App\Http\Controllers\Api\MessageController;
 use App\Http\Controllers\Api\NewPatientAppointmentController;
 use App\Http\Controllers\Api\NotificationController;
@@ -85,6 +95,7 @@ use App\Http\Controllers\Api\Professional\BlockedTimeController as ProfessionalB
 use App\Http\Controllers\Api\ProfessionalClientController;
 use App\Http\Controllers\Api\ProfessionalDashboardController;
 use App\Http\Controllers\Api\ProfessionalLegalProfileController;
+use App\Http\Controllers\Api\Public\AddressSearchController;
 use App\Http\Controllers\Api\Public\BookingController;
 use App\Http\Controllers\Api\Public\DocumentVerificationController;
 use App\Http\Controllers\Api\Public\MasterDataController;
@@ -101,6 +112,7 @@ use App\Http\Controllers\Api\Reports\OperationalPanelController;
 use App\Http\Controllers\Api\Reports\OperationalPanelExportController;
 use App\Http\Controllers\Api\ReviewController;
 use App\Http\Controllers\Api\ServiceController;
+use App\Http\Controllers\Api\ServiceSupplyController;
 use App\Http\Controllers\Api\Stock\PurchaseController;
 use App\Http\Controllers\Api\Stock\PurchaseOrderController;
 use App\Http\Controllers\Api\Stock\SaleReturnController;
@@ -192,10 +204,17 @@ Route::prefix('public')->middleware('throttle:public-search')->group(function ()
 
 // Reverse geocoding — grupo PRÓPRIO, e não dentro de um dos grupos acima. Middleware de
 // grupo SOMA: aninhar `throttle:reverse-geocode` num grupo que já tem `throttle:30,1`
-// manteria o teto de 30 valendo em paralelo, e o limite apertado (10/min) não teria efeito.
-// Mesma armadilha documentada no grupo da busca.
+// faria os dois limites valerem juntos, e o contador do grupo seria dividido com as outras
+// rotas dele — o arrasto do mapa esgotaria a cota da página do profissional. Mesma armadilha
+// documentada no grupo da busca.
 Route::prefix('public')->middleware('throttle:reverse-geocode')->group(function () {
     Route::get('/reverse-geocode', ReverseGeocodeController::class);
+});
+
+// Autocomplete de endereço do seletor de mapa. Grupo próprio pelo mesmo motivo: cada texto
+// novo pode virar uma chamada PAGA ao Google Places.
+Route::prefix('public')->middleware('throttle:address-search')->group(function () {
+    Route::get('/address-search', AddressSearchController::class);
 });
 
 // CEP → coordenada (fallback de localização da busca). Grupo próprio pelo mesmo motivo do
@@ -234,6 +253,16 @@ Route::get('/public/quotes/{token}', [QuoteDecisionController::class, 'show'])
     ->middleware('throttle:30,1');
 Route::post('/public/quotes/{token}/decide', [QuoteDecisionController::class, 'decide'])
     ->middleware('throttle:10,1');
+
+// Resposta do fornecedor à cotação sem login — docs/gap-petflow/PLANO.md 3.5, mesmo padrão do
+// link do orçamento acima (rotas soltas; gravar é mais apertado que ler). Limitadores nomeados
+// (AppServiceProvider): abrir a página não consome o limite de responder.
+Route::get('/public/purchase-quotes/{token}', [\App\Http\Controllers\Api\Public\PurchaseQuoteResponseController::class, 'show'])
+    ->middleware('throttle:purchase-quote-read');
+Route::post('/public/purchase-quotes/{token}/response', [\App\Http\Controllers\Api\Public\PurchaseQuoteResponseController::class, 'respond'])
+    ->middleware('throttle:purchase-quote-write');
+Route::post('/public/purchase-quotes/{token}/reject', [\App\Http\Controllers\Api\Public\PurchaseQuoteResponseController::class, 'reject'])
+    ->middleware('throttle:purchase-quote-write');
 
 // Lista curada de alertas clínicos do receituário — contrato
 // docs/atendimento-veterinario/03-contrato-receituario.md §5. Caminho literal do contrato
@@ -386,6 +415,20 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     Route::get('/pets/{pet}/weights', [PetWeightController::class, 'index']);
     Route::post('/pets/{pet}/weights', [PetWeightController::class, 'store']);
 
+    // Carteira do tutor — gastos com os pets. Só o próprio tutor lê e escreve; faturas pagas
+    // pelo 2pets entram no resumo sozinhas (ver `WalletSummaryService`).
+    Route::prefix('wallet')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Api\Wallet\WalletController::class, 'index']);
+        Route::get('/catalog', [\App\Http\Controllers\Api\Wallet\WalletController::class, 'catalog']);
+        Route::post('/expenses', [\App\Http\Controllers\Api\Wallet\TutorExpenseController::class, 'store']);
+        Route::match(['put', 'patch'], '/expenses/{id}', [\App\Http\Controllers\Api\Wallet\TutorExpenseController::class, 'update'])->whereNumber('id');
+        Route::delete('/expenses/{id}', [\App\Http\Controllers\Api\Wallet\TutorExpenseController::class, 'destroy'])->whereNumber('id');
+        Route::post('/expenses/{id}/repeat', [\App\Http\Controllers\Api\Wallet\TutorExpenseController::class, 'repeat'])->whereNumber('id');
+        Route::get('/recurring', [\App\Http\Controllers\Api\Wallet\TutorRecurringExpenseController::class, 'index']);
+        Route::patch('/recurring/{id}', [\App\Http\Controllers\Api\Wallet\TutorRecurringExpenseController::class, 'update'])->whereNumber('id');
+        Route::delete('/recurring/{id}', [\App\Http\Controllers\Api\Wallet\TutorRecurringExpenseController::class, 'destroy'])->whereNumber('id');
+    });
+
     // Fluxo de atendimento — leitura compartilhada tutor + vet autorizado (contrato
     // docs/atendimento-veterinario/01-contrato-api-e-taxonomia.md §1 "Leitura"). Fora do
     // prefixo `professional`: quem lê aqui pode ser o dono do pet.
@@ -445,6 +488,10 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     // cadastrou como paciente novo". Aceitar/recusar continua em `pet-vet-access/{id}/accept|reject`
     // — não há ação nova, só uma vitrine dedicada para o app do tutor.
     Route::get('/me/pending-links', [PetVetAccessController::class, 'pendingLinksForTutor']);
+
+    // Agenda de remédios do tutor: doses do dia e registro de dada/pulada.
+    Route::get('/me/medication-doses', [MedicationDoseController::class, 'index']);
+    Route::post('/me/medication-doses', [MedicationDoseController::class, 'store']);
 
     // Promover item de prescrição a `PetMedication` — SEMPRE ação explícita do tutor (doc de
     // domínio docs/atendimento-veterinario/02-receituario-dominio.md §5.2), por isso fora do
@@ -510,6 +557,17 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
             Route::delete('/service-areas/{id}', [\App\Http\Controllers\Api\ServiceAreaController::class, 'destroy']);
             Route::put('/members/{member}/service-areas', [\App\Http\Controllers\Api\ServiceAreaController::class, 'syncMemberAreas']);
         });
+
+        // Zonas do leva e traz (PLANO 3.7) — tabela própria, não confundir com as áreas acima
+        // (setores). Leitura para quem vê a agenda; escrita com a gestão das áreas. Membro da
+        // organização da URL checado no controller.
+        Route::get('/delivery-zones', [\App\Http\Controllers\Api\Transport\DeliveryZoneController::class, 'index'])
+            ->middleware('permission:agenda.view.own|agenda.view.any');
+        Route::middleware('permission:service-areas.manage')->group(function (): void {
+            Route::post('/delivery-zones', [\App\Http\Controllers\Api\Transport\DeliveryZoneController::class, 'store']);
+            Route::put('/delivery-zones/{id}', [\App\Http\Controllers\Api\Transport\DeliveryZoneController::class, 'update'])->whereNumber('id');
+            Route::delete('/delivery-zones/{id}', [\App\Http\Controllers\Api\Transport\DeliveryZoneController::class, 'destroy'])->whereNumber('id');
+        });
     });
 
     // Accept requires auth: the membership is created under the calling user's own account.
@@ -517,7 +575,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
 
     // Tutor Appointments
     Route::get('/appointments', function (Request $request) {
-        $query = Appointment::with(['professional.professional', 'pet', 'service'])
+        $query = Appointment::with(\App\Support\Appointment\TutorAppointmentRelations::for($request->user()))
             ->where('client_id', $request->user()->id);
 
         if ($request->has('status')) {
@@ -529,7 +587,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         return \App\Http\Resources\AppointmentResource::collection($appointments);
     });
     Route::get('/appointments/{id}', function (Request $request, $id) {
-        $appointment = Appointment::with(['professional.professional', 'pet', 'service'])
+        $appointment = Appointment::with(\App\Support\Appointment\TutorAppointmentRelations::for($request->user()))
             ->where('client_id', $request->user()->id)
             ->findOrFail($id);
 
@@ -546,7 +604,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
 
         return response()->json([
             'message' => 'Appointment cancelled successfully',
-            'data' => new \App\Http\Resources\AppointmentResource($cancelled->load(['professional.professional', 'pet', 'service'])),
+            'data' => new \App\Http\Resources\AppointmentResource($cancelled->load(\App\Support\Appointment\TutorAppointmentRelations::for($request->user()))),
         ]);
     });
 
@@ -692,7 +750,10 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::post('invoices/{id}/cancel', [InvoiceController::class, 'cancel']);
         Route::apiResource('invoices', InvoiceController::class);
 
-        // Services
+        // Services — ficha técnica de insumos e prévia de custo (PLANO 1.3) ANTES do apiResource.
+        Route::post('services/cost-preview', [ServiceSupplyController::class, 'preview']);
+        Route::get('services/{id}/supplies', [ServiceSupplyController::class, 'show']);
+        Route::put('services/{id}/supplies', [ServiceSupplyController::class, 'update']);
         Route::apiResource('services', ServiceController::class);
 
         // Sinal (pagamento parcial antecipado) do estabelecimento — Fase 6 do fluxo de
@@ -724,6 +785,11 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
             ->middlewareFor('update', 'permission:products.update')
             ->middlewareFor('destroy', 'permission:products.delete');
 
+        // Simulação de preço (docs/gap-petflow/PLANO.md, 1.4): margem, markup, preço mínimo e
+        // alertas para o cadastro de produto e de serviço — quem edita um dos dois simula.
+        Route::post('pricing/simulate', PricingSimulationController::class)
+            ->middleware('permission:products.update|services.update');
+
         Route::apiResource('product-groups', ProductGroupController::class)->except(['show']);
         Route::apiResource('brands', BrandController::class)->except(['show']);
 
@@ -748,6 +814,11 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
             Route::apiResource('service-packages', ServicePackageController::class)->only(['index', 'show']);
         });
         Route::middleware('permission:service-packages.manage')->group(function (): void {
+            // PLANO 2.7: prévia do desconto e do valor de cada sessão ao montar o pacote (não grava).
+            Route::post('service-packages/preview', [ServicePackageController::class, 'preview']);
+            // PLANO 2.7: política do saldo de pacote vencido e limiar de "À vencer".
+            Route::get('package-settings', [\App\Http\Controllers\Api\Commercial\PackageSettingsController::class, 'show']);
+            Route::put('package-settings', [\App\Http\Controllers\Api\Commercial\PackageSettingsController::class, 'update']);
             Route::apiResource('service-packages', ServicePackageController::class)->only(['store', 'update', 'destroy']);
         });
 
@@ -756,6 +827,10 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         // `consume`: resgatar um pacote já vendido não é "gerenciar o catálogo de pacotes".
         Route::middleware('permission:service-packages.view')->group(function (): void {
             Route::post('sold-packages/{id}/consume', [SoldPackageController::class, 'consume']);
+            // PLANO 2.7: cada um confere a sua permissão no cargo da organização do pacote
+            // (`SalePermissionGate`): `packages.extend_validity` e `reports.profitability`.
+            Route::post('sold-packages/{id}/extend-validity', [SoldPackageController::class, 'extendValidity'])->whereNumber('id');
+            Route::get('sold-packages/{id}/profitability', [SoldPackageController::class, 'profitability'])->whereNumber('id');
             Route::get('sold-packages/{id}', [SoldPackageController::class, 'show']);
             Route::get('sold-packages', [SoldPackageController::class, 'index']);
             Route::get('pets/{id}/available-packages', [SoldPackageController::class, 'availableForPet']);
@@ -815,14 +890,30 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::apiResource('suppliers', SupplierController::class);
 
         Route::post('purchases/xml-preview', [PurchaseController::class, 'xmlPreview']);
+        Route::post('purchases/cost-preview', [PurchaseController::class, 'costPreview']);
         Route::post('purchases/{id}/receive', [PurchaseController::class, 'receive']);
         Route::post('purchases/{id}/cancel', [PurchaseController::class, 'cancel']);
         Route::apiResource('purchases', PurchaseController::class);
+
+        // Devolução de compra ao fornecedor (Fase 4 fiscal, spec fase4-fiscal-sem-envio §3.6): só
+        // estoque, com `products.update` (quem mexe no estoque do catálogo).
+        Route::middleware('permission:products.update')->group(function (): void {
+            Route::post('purchases/{id}/returns/preview', [\App\Http\Controllers\Api\Stock\PurchaseReturnController::class, 'preview'])->whereNumber('id');
+            Route::get('purchase-returns', [\App\Http\Controllers\Api\Stock\PurchaseReturnController::class, 'index']);
+            Route::get('purchase-returns/{id}', [\App\Http\Controllers\Api\Stock\PurchaseReturnController::class, 'show'])->whereNumber('id');
+            Route::post('purchase-returns', [\App\Http\Controllers\Api\Stock\PurchaseReturnController::class, 'store']);
+        });
 
         Route::post('purchase-orders/{id}/send', [PurchaseOrderController::class, 'send']);
         Route::post('purchase-orders/{id}/cancel', [PurchaseOrderController::class, 'cancel']);
         Route::post('purchase-orders/{id}/receive', [PurchaseOrderController::class, 'receive']);
         Route::apiResource('purchase-orders', PurchaseOrderController::class);
+
+        // Cotação com fornecedores (PLANO 3.5): ações literais antes do apiResource.
+        Route::post('purchase-quotes/{id}/send', [\App\Http\Controllers\Api\Stock\PurchaseQuoteController::class, 'send'])->whereNumber('id');
+        Route::get('purchase-quotes/{id}/comparison', [\App\Http\Controllers\Api\Stock\PurchaseQuoteController::class, 'comparison'])->whereNumber('id');
+        Route::post('purchase-quotes/{id}/orders', [\App\Http\Controllers\Api\Stock\PurchaseQuoteController::class, 'orders'])->whereNumber('id');
+        Route::apiResource('purchase-quotes', \App\Http\Controllers\Api\Stock\PurchaseQuoteController::class)->parameters(['purchase-quotes' => 'id'])->whereNumber('id');
 
         Route::get('products/{id}/stock-movements', [StockMovementController::class, 'product']);
         Route::get('products/{id}/batches', [StockMovementController::class, 'batches']);
@@ -836,7 +927,22 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::apiResource('stock-counts', StockCountController::class)->except(['update']);
 
         Route::get('sale-returns/sale-lookup', [SaleReturnController::class, 'saleLookup']);
+        // Prévia da devolução: mesmo corpo do `POST sale-returns`, nada é gravado.
+        Route::post('sales/{sale}/returns/preview', [SaleReturnController::class, 'preview'])->whereNumber('sale');
         Route::apiResource('sale-returns', SaleReturnController::class)->only(['index', 'show', 'store']);
+
+        // Granel e balança (PLANO 3.3): escrita com `products.update` pelo cargo, no controller.
+        Route::get('stock/product-conversions', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'conversions']);
+        Route::post('stock/product-conversions', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'storeConversion']);
+        Route::match(['put', 'patch'], 'stock/product-conversions/{id}', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'updateConversion'])->whereNumber('id');
+        Route::delete('stock/product-conversions/{id}', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'destroyConversion'])->whereNumber('id');
+        Route::get('stock/package-openings', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'openings']);
+        Route::post('stock/package-openings', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'open']);
+        Route::get('stock/scale-settings', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'scaleSettings']);
+        Route::put('stock/scale-settings', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'updateScaleSettings']);
+        Route::post('stock/purchase-suggestions/orders', [\App\Http\Controllers\Api\Stock\PurchaseSuggestionController::class, 'store']);
+        Route::get('stock/scale-export', [\App\Http\Controllers\Api\Stock\BulkStockController::class, 'export']);
+        Route::post('pdv/scale-barcode', \App\Http\Controllers\Api\Commercial\ScaleBarcodeController::class);
 
         Route::get('reports/stock-analysis', [StockReportController::class, 'analysis']);
         Route::get('reports/stock-expiring', [StockReportController::class, 'expiring']);
@@ -872,6 +978,10 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::middleware('permission:financial-accounts.manage')->group(function (): void {
             Route::post('payment-methods', [PaymentMethodController::class, 'store']);
             Route::match(['put', 'patch'], 'payment-methods/{id}', [PaymentMethodController::class, 'update']);
+            // Faixas de taxa por bandeira × parcela (docs/gap-petflow 1.1) — mesma fronteira de
+            // quem edita a forma: é a taxa que a clínica paga.
+            Route::get('payment-methods/{id}/fee-tiers', [PaymentMethodFeeTierController::class, 'index'])->whereNumber('id');
+            Route::put('payment-methods/{id}/fee-tiers', [PaymentMethodFeeTierController::class, 'update'])->whereNumber('id');
         });
 
         // Contas bancárias/caixa/operadora e conciliação de cartões — doc 04.
@@ -886,7 +996,19 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
             Route::match(['put', 'patch'], 'financial-accounts/{id}', [FinancialAccountController::class, 'update'])->whereNumber('id');
         });
 
+        // Antecipação de recebíveis (docs/gap-petflow/PLANO.md, 2.1). `finance.anticipation` é
+        // julgada pelo cargo nas organizações do escopo (`SalePermissionGate`), não pelo middleware
+        // — o papel Spatie é global (a atendente que é vet volante teria a permissão).
+        Route::group([], function (): void {
+            Route::post('receivables/anticipations/simulate', [\App\Http\Controllers\Api\Finance\ReceivableAnticipationController::class, 'simulate']);
+            Route::get('receivables/anticipations', [\App\Http\Controllers\Api\Finance\ReceivableAnticipationController::class, 'index']);
+            Route::post('receivables/anticipations', [\App\Http\Controllers\Api\Finance\ReceivableAnticipationController::class, 'store']);
+            Route::post('receivables/anticipations/{id}/cancel', [\App\Http\Controllers\Api\Finance\ReceivableAnticipationController::class, 'cancel'])->whereNumber('id');
+        });
+
         Route::middleware('permission:acquirer-settlements.view')->group(function (): void {
+            // Agenda de recebíveis de cartão (docs/gap-petflow 1.1).
+            Route::get('receivables', [ReceivableController::class, 'index']);
             Route::get('acquirer-settlements/expected', [AcquirerSettlementController::class, 'expected']);
             Route::get('acquirer-settlements', [AcquirerSettlementController::class, 'index']);
             Route::get('acquirer-settlements/{id}', [AcquirerSettlementController::class, 'show'])->whereNumber('id');
@@ -923,7 +1045,22 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
             Route::get('financial-categories/tree', [\App\Http\Controllers\Api\Finance\FinancialCategoryController::class, 'tree']);
             Route::get('financial-categories', [\App\Http\Controllers\Api\Finance\FinancialCategoryController::class, 'index']);
         });
+        // Metas de venda (PLANO 2.5): ver exige `reports.dre.view`, cadastrar `sales-goals.manage`,
+        // ambos pelo cargo na organização (conferido no controller, `SalePermissionGate`).
+        Route::get('sales-goals/progress', [\App\Http\Controllers\Api\Commercial\SalesGoalController::class, 'progress']);
+        Route::get('sales-goals', [\App\Http\Controllers\Api\Commercial\SalesGoalController::class, 'index']);
+        Route::post('sales-goals', [\App\Http\Controllers\Api\Commercial\SalesGoalController::class, 'store']);
+        Route::match(['put', 'patch'], 'sales-goals/{id}', [\App\Http\Controllers\Api\Commercial\SalesGoalController::class, 'update'])->whereNumber('id');
+        Route::delete('sales-goals/{id}', [\App\Http\Controllers\Api\Commercial\SalesGoalController::class, 'destroy'])->whereNumber('id');
+
+        // Centros de custo (PLANO 2.4): leitura de qualquer membro, no escopo (produto/serviço e
+        // lançamento escolhem um centro); escrita de quem gerencia o plano de contas.
+        Route::get('cost-centers', [\App\Http\Controllers\Api\Finance\CostCenterController::class, 'index']);
+        Route::get('cost-centers/{id}', [\App\Http\Controllers\Api\Finance\CostCenterController::class, 'show'])->whereNumber('id');
         Route::middleware('permission:chart-of-accounts.manage')->group(function (): void {
+            Route::post('cost-centers', [\App\Http\Controllers\Api\Finance\CostCenterController::class, 'store']);
+            Route::match(['put', 'patch'], 'cost-centers/{id}', [\App\Http\Controllers\Api\Finance\CostCenterController::class, 'update'])->whereNumber('id');
+            Route::delete('cost-centers/{id}', [\App\Http\Controllers\Api\Finance\CostCenterController::class, 'destroy'])->whereNumber('id');
             Route::apiResource('financial-categories', \App\Http\Controllers\Api\Finance\FinancialCategoryController::class)
                 ->only(['store', 'update', 'destroy'])
                 ->parameters(['financial-categories' => 'id']);
@@ -974,8 +1111,34 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::patch('sales/{id}/items/{itemId}', [SaleController::class, 'updateItem'])->whereNumber(['id', 'itemId']);
         Route::delete('sales/{id}/items/{itemId}', [SaleController::class, 'destroyItem'])->whereNumber(['id', 'itemId']);
         Route::post('sales/{id}/discount', [SaleController::class, 'applyDiscount'])->whereNumber('id');
+        // Promoções (PLANO 3.2): `promotions.manage` pelo cargo na organização, no controller;
+        // `pdv/cart/evaluate` para quem pode editar a venda (policy da venda).
+        Route::post('promotions/simulate', [\App\Http\Controllers\Api\Commercial\PromotionController::class, 'simulate']);
+        Route::get('promotions', [\App\Http\Controllers\Api\Commercial\PromotionController::class, 'index']);
+        Route::post('promotions', [\App\Http\Controllers\Api\Commercial\PromotionController::class, 'store']);
+        Route::get('promotions/{id}', [\App\Http\Controllers\Api\Commercial\PromotionController::class, 'show'])->whereNumber('id');
+        Route::match(['put', 'patch'], 'promotions/{id}', [\App\Http\Controllers\Api\Commercial\PromotionController::class, 'update'])->whereNumber('id');
+        Route::delete('promotions/{id}', [\App\Http\Controllers\Api\Commercial\PromotionController::class, 'destroy'])->whereNumber('id');
+        Route::post('pdv/cart/evaluate', [\App\Http\Controllers\Api\Commercial\PromotionController::class, 'evaluate']);
+        // Brinde/cortesia/retorno na linha e fechamento da venda de saldo zero (PLANO 1.4).
+        // A permissão `sales.grant_courtesy` é julgada pelo cargo na organização da venda
+        // (`CourtesyAuthorizer`), não pelo middleware — o papel Spatie é global.
+        Route::put('sales/{id}/items/{itemId}/courtesy', [SaleItemCourtesyController::class, 'update'])->whereNumber(['id', 'itemId']);
+        Route::delete('sales/{id}/items/{itemId}/courtesy', [SaleItemCourtesyController::class, 'destroy'])->whereNumber(['id', 'itemId']);
+        Route::post('sales/{id}/finalize', SaleFinalizationController::class)->whereNumber('id');
+        // "Concluir venda" do PDV: o fiado é julgado aqui, não a cada recebimento parcial.
+        Route::post('sales/{id}/complete', SaleCompletionController::class)->whereNumber('id');
+        // Rentabilidade por item (PLANO 1.5). `reports.profitability` é julgada pelo cargo na
+        // organização da venda (`SalePermissionGate`), não pelo middleware — papel Spatie é global.
+        Route::get('sales/{id}/profitability', SaleProfitabilityController::class)->whereNumber('id');
+        // Prévia de taxa e agenda do recebimento no PDV (docs/gap-petflow 1.1). Literal antes de
+        // qualquer `sales/{id}` — e `{id}` é numérico, então não colide.
+        Route::post('sales/receipts/simulate-fee', ReceiptSimulationController::class);
         Route::get('sales/{id}/receipts', [SaleController::class, 'receipts'])->whereNumber('id');
         Route::post('sales/{id}/receipts', [SaleController::class, 'storeReceipt'])->whereNumber('id');
+        // Estorno de UM recebimento (PLANO 2.3); `sales.cancel_receipt` pelo cargo na organização
+        // da venda (`SalePermissionGate`), não pelo middleware — papel Spatie é global.
+        Route::post('sales/{id}/receipts/{receiptId}/cancel', SaleReceiptCancellationController::class)->whereNumber(['id', 'receiptId']);
         Route::post('sales/{id}/convert', [SaleController::class, 'convert'])->whereNumber('id');
         Route::post('sales/{id}/cancel', [SaleController::class, 'cancel'])->whereNumber('id');
 
@@ -988,16 +1151,64 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
             Route::get('fiscal-documents', [\App\Http\Controllers\Api\Fiscal\FiscalDocumentController::class, 'index']);
             Route::get('fiscal-documents/{id}', [\App\Http\Controllers\Api\Fiscal\FiscalDocumentController::class, 'show'])->whereNumber('id');
             Route::get('reports/fiscal-pending', [\App\Http\Controllers\Api\Fiscal\FiscalDocumentController::class, 'pending']);
+            // XML autorizado e DANFE/DANFCE da transmissão própria (spec fase4-transmissao §8).
+            Route::get('fiscal-documents/{id}/xml', [\App\Http\Controllers\Api\Fiscal\FiscalDocumentFileController::class, 'xml'])->whereNumber('id');
+            Route::get('fiscal-documents/{id}/pdf', [\App\Http\Controllers\Api\Fiscal\FiscalDocumentFileController::class, 'pdf'])->whereNumber('id');
         });
         Route::post('fiscal-documents/{id}/cancel', [\App\Http\Controllers\Api\Fiscal\FiscalDocumentController::class, 'cancel'])
             ->whereNumber('id')
             ->middleware('permission:fiscal-documents.cancel');
+        // Fase 4 fiscal sem transmissão — docs/gap-petflow/specs/fase4-fiscal-sem-envio.md §6.
+        // Perfil tributário: leitura também para quem vê o catálogo (o cadastro de produto mostra
+        // o perfil efetivo); escrita só com `fiscal-settings.manage`. `templates` antes de `{id}`.
+        Route::middleware('permission:products.view|fiscal-settings.manage')->group(function (): void {
+            Route::get('tax-profiles/templates', [\App\Http\Controllers\Api\Fiscal\TaxProfileController::class, 'templates']);
+            Route::get('tax-profiles', [\App\Http\Controllers\Api\Fiscal\TaxProfileController::class, 'index']);
+            Route::get('tax-profiles/{id}', [\App\Http\Controllers\Api\Fiscal\TaxProfileController::class, 'show'])->whereNumber('id');
+        });
+        Route::middleware('permission:fiscal-settings.manage')->group(function (): void {
+            Route::post('tax-profiles', [\App\Http\Controllers\Api\Fiscal\TaxProfileController::class, 'store']);
+            Route::put('tax-profiles/{id}', [\App\Http\Controllers\Api\Fiscal\TaxProfileController::class, 'update'])->whereNumber('id');
+            Route::delete('tax-profiles/{id}', [\App\Http\Controllers\Api\Fiscal\TaxProfileController::class, 'destroy'])->whereNumber('id');
+            Route::get('fiscal-contingency', [\App\Http\Controllers\Api\Fiscal\FiscalContingencyController::class, 'show']);
+            Route::post('fiscal-contingency', [\App\Http\Controllers\Api\Fiscal\FiscalContingencyController::class, 'store']);
+            Route::delete('fiscal-contingency', [\App\Http\Controllers\Api\Fiscal\FiscalContingencyController::class, 'destroy']);
+        });
+        // Inutilização: mesma população de `fiscal-documents.cancel` (owner), permissão própria.
+        Route::middleware('permission:fiscal-numbers.invalidate')->group(function (): void {
+            Route::get('fiscal-number-invalidations/gaps', [\App\Http\Controllers\Api\Fiscal\FiscalNumberInvalidationController::class, 'gaps']);
+            Route::get('fiscal-number-invalidations', [\App\Http\Controllers\Api\Fiscal\FiscalNumberInvalidationController::class, 'index']);
+            Route::post('fiscal-number-invalidations', [\App\Http\Controllers\Api\Fiscal\FiscalNumberInvalidationController::class, 'store']);
+        });
+        Route::middleware('permission:fiscal-documents.issue')->group(function (): void {
+            Route::post('sale-returns/{id}/fiscal-documents', [\App\Http\Controllers\Api\Fiscal\ReturnFiscalDocumentController::class, 'saleReturn'])->whereNumber('id');
+            Route::post('purchase-returns/{id}/fiscal-documents', [\App\Http\Controllers\Api\Fiscal\ReturnFiscalDocumentController::class, 'purchaseReturn'])->whereNumber('id');
+            Route::post('fiscal-documents/{id}/sync', [\App\Http\Controllers\Api\Fiscal\FiscalDocumentController::class, 'sync'])->whereNumber('id');
+            Route::post('fiscal-contingency/transmit', [\App\Http\Controllers\Api\Fiscal\FiscalContingencyController::class, 'transmit']);
+        });
+
         // Config fiscal (regime, inscrições) — leitura e escrita são o mesmo `fiscal-settings.manage`:
         // não há audiência de "só ver a configuração" no catálogo, e a spec 05 já restringe as
         // duas a OWNER.
         Route::middleware('permission:fiscal-settings.manage')->group(function (): void {
             Route::get('fiscal-settings', [\App\Http\Controllers\Api\Fiscal\FiscalSettingsController::class, 'show']);
             Route::put('fiscal-settings', [\App\Http\Controllers\Api\Fiscal\FiscalSettingsController::class, 'update']);
+            // Transmissão própria (spec fase4-transmissao-propria-nfe-nfce §3/§4): A1 e CSC. O
+            // upload tem limite próprio — tentativa de senha por força bruta no .pfx.
+            Route::get('fiscal-settings/certificate', [\App\Http\Controllers\Api\Fiscal\FiscalCertificateController::class, 'show']);
+            Route::post('fiscal-settings/certificate', [\App\Http\Controllers\Api\Fiscal\FiscalCertificateController::class, 'store'])->middleware('throttle:10,1');
+            Route::delete('fiscal-settings/certificate', [\App\Http\Controllers\Api\Fiscal\FiscalCertificateController::class, 'destroy']);
+            Route::put('fiscal-settings/nfce-csc', [\App\Http\Controllers\Api\Fiscal\FiscalNfceCscController::class, 'update']);
+            Route::delete('fiscal-settings/nfce-csc/{environment}', [\App\Http\Controllers\Api\Fiscal\FiscalNfceCscController::class, 'destroy'])
+                ->whereIn('environment', \App\Enums\FiscalEnvironment::values());
+        });
+
+        // Dados cadastrais da empresa (razão social, CNPJ, endereço) — o emitente que a
+        // transmissão própria cobra em `transmission.missing`. Permissão dos papéis de dono e,
+        // no controller/Form Request, o cargo OWNER naquela organização.
+        Route::middleware('permission:organization.manage')->group(function (): void {
+            Route::get('organization', [\App\Http\Controllers\Api\OrganizationCompanyProfileController::class, 'show']);
+            Route::put('organization', [\App\Http\Controllers\Api\OrganizationCompanyProfileController::class, 'update']);
         });
 
         // My patients — pets this vet has active PetVetAccess grants for (enriched list).
@@ -1006,6 +1217,9 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         // Clients
         Route::apiResource('clients', ProfessionalClientController::class);
         Route::get('clients/{id}/pets', [ProfessionalClientController::class, 'pets']);
+        // Cadastro de pet para cliente existente (recepção, pet shop e vet) — mesma checagem de
+        // carteira do GET acima, no controller.
+        Route::post('clients/{id}/pets', [ProfessionalClientController::class, 'storePet'])->whereNumber('id');
 
         // Portal do cliente — convite fora do fluxo de agendamento (docs/gap-simplesvet/
         // specs/19-portal-do-cliente-spec.md, Achado 1).
@@ -1017,6 +1231,13 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::get('clients/{id}/account-statement', [\App\Http\Controllers\Api\Commercial\ClientAccountController::class, 'statement'])
             ->whereNumber('id')
             ->middleware('permission:client-account.view.own|client-account.view.any');
+        // Crediário parcelado (docs/gap-petflow/PLANO.md, 2.2): quem vê o saldo do cliente vê e
+        // recebe as parcelas (o balcão); desconto de encargo pede `finance.credit_fee_discount`.
+        Route::middleware('permission:client-account.view.own|client-account.view.any')->group(function (): void {
+            Route::get('clients/{id}/credit-installments', [\App\Http\Controllers\Api\Finance\ClientCreditController::class, 'installments'])->whereNumber('id');
+            Route::post('clients/{id}/credit-payments/quote', [\App\Http\Controllers\Api\Finance\ClientCreditController::class, 'quote'])->whereNumber('id');
+            Route::post('clients/{id}/credit-payments', [\App\Http\Controllers\Api\Finance\ClientCreditController::class, 'pay'])->whereNumber('id');
+        });
         Route::middleware('permission:client-account.manage')->group(function (): void {
             Route::post('clients/{id}/account-entries', [\App\Http\Controllers\Api\Commercial\ClientAccountController::class, 'storeEntry'])->whereNumber('id');
             Route::put('clients/{id}/account-settings', [\App\Http\Controllers\Api\Commercial\ClientAccountController::class, 'updateSettings'])->whereNumber('id');
@@ -1140,6 +1361,18 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
             Route::get('locations', [\App\Http\Controllers\Api\Professional\LocationController::class, 'index']);
         });
 
+        // Leva e traz (PLANO 3.7) — padrão da agenda: ler com `agenda.view.*`, mudar status com
+        // `agenda.manage`. Segmentos literais antes de `{id}`.
+        Route::middleware('permission:agenda.view.own|agenda.view.any')->group(function (): void {
+            Route::get('transports', [\App\Http\Controllers\Api\Transport\PetTransportController::class, 'index']);
+            Route::get('transports/kpis', [\App\Http\Controllers\Api\Transport\PetTransportController::class, 'kpis']);
+            Route::post('transports/quote', [\App\Http\Controllers\Api\Transport\PetTransportController::class, 'quote']);
+        });
+        Route::get('transports/drivers', [\App\Http\Controllers\Api\Transport\PetTransportController::class, 'drivers'])
+            ->middleware('permission:agenda.manage');
+        Route::post('transports/{id}/status', [\App\Http\Controllers\Api\Transport\PetTransportController::class, 'status'])
+            ->whereNumber('id')->middleware('permission:agenda.manage');
+
         // BI: produtividade e vendas — item 20 do backlog gap-simplesvet
         // (docs/gap-simplesvet/specs/20-bi-produtividade-vendas-spec.md). `bi.view.own`/
         // `.view.any` já existem no catálogo (item 22) e já são atribuídos por papel no
@@ -1161,6 +1394,11 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::get('me/productivity', [\App\Http\Controllers\Api\Insights\ProductivityController::class, 'me'])
             ->middleware('permission:bi.view.own|bi.view.any');
 
+        // PLANO 3.6: catálogo e dados dos widgets com provider (cada um confere a própria permissão).
+        Route::get('dashboard-widgets/catalog', [\App\Http\Controllers\Api\Insights\DashboardWidgetDataController::class, 'catalog'])
+            ->middleware('permission:bi.view.own|bi.view.any');
+        Route::get('dashboard-widgets/data/{key}', [\App\Http\Controllers\Api\Insights\DashboardWidgetDataController::class, 'show'])
+            ->middleware('permission:bi.view.own|bi.view.any');
         Route::apiResource('dashboard-widgets', \App\Http\Controllers\Api\Insights\DashboardWidgetController::class)
             ->only(['index', 'store', 'destroy'])
             ->parameters(['dashboard-widgets' => 'id'])
@@ -1275,6 +1513,10 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
 
     // Catálogo de exame + pedido de exame — contrato docs/gap-simplesvet/specs/
     // 16-modelos-exame-laudos-spec.md. Permissões: docs/gap-simplesvet/specs/
+    // Modelos de prontuário (doc 14, mínimo do PLANO 3.8): só leitura, para quem escreve prontuário.
+    Route::get('record-templates', [\App\Http\Controllers\Api\RecordTemplateController::class, 'index'])->middleware('permission:medical-records.create');
+    Route::get('record-templates/{id}', [\App\Http\Controllers\Api\RecordTemplateController::class, 'show'])->whereNumber('id')->middleware('permission:medical-records.create');
+
     // permissoes-catalogo.md (`exam-templates.view`/`.manage`).
     Route::get('exam-types', [ExamTypeController::class, 'index'])->middleware('permission:exam-templates.view');
     Route::post('exam-types', [ExamTypeController::class, 'store'])->middleware('permission:exam-templates.manage');
@@ -1366,5 +1608,15 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::post('/users/{id}/deactivate', [AdminController::class, 'deactivateUser']);
         Route::post('/users/{id}/reactivate', [AdminController::class, 'reactivateUser']);
         Route::delete('/users/{id}', [AdminController::class, 'deleteUser']);
+
+        // Catálogo global de produtos pet (curado pela plataforma, lido pelas clínicas)
+        Route::get('/catalog-products', [\App\Http\Controllers\Api\Admin\CatalogProductController::class, 'index']);
+        Route::get('/catalog-brands', [\App\Http\Controllers\Api\Admin\CatalogProductController::class, 'brands']);
+        Route::post('/catalog-products/fetch-images', [\App\Http\Controllers\Api\Admin\CatalogProductController::class, 'fetchImages']);
+        Route::put('/catalog-products/{id}', [\App\Http\Controllers\Api\Admin\CatalogProductController::class, 'update']);
+        Route::post('/catalog-products/{id}/image', [\App\Http\Controllers\Api\Admin\CatalogProductController::class, 'uploadImage']);
     });
 });
+
+// 2pets Admin (backoffice da equipe) e a sessão impersonada que ele abre nos apps.
+require __DIR__.'/backoffice.php';

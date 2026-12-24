@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests\Commercial;
 
+use App\Rules\ScopedAppointmentExists;
+use App\Services\Commercial\CommercialScopeResolver;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -26,7 +28,7 @@ class StoreSaleItemRequest extends FormRequest
     /**
      * @return array<string, mixed>
      */
-    public function rules(): array
+    public function rules(CommercialScopeResolver $scope): array
     {
         return [
             // `package` (doc 10) chegou depois deste Form Request — sem ele, `SaleService::
@@ -34,11 +36,14 @@ class StoreSaleItemRequest extends FormRequest
             // regra de negócio ser avaliada (achado desta auditoria).
             'sellable_type' => ['required', Rule::in(['product', 'service', 'package'])],
             'sellable_id' => ['required', 'integer', 'min:1'],
-            'quantity' => ['nullable', 'numeric', 'gt:0', 'max:999999'],
-            'unit_price' => ['nullable', 'numeric', 'min:0', 'max:9999999.99'],
-            'discount' => ['nullable', 'numeric', 'min:0', 'max:9999999.99'],
+            'quantity' => ['nullable', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999'],
+            'unit_price' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999.99'],
+            'discount' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999.99'],
             'staff_id' => ['nullable', 'integer', 'exists:organization_members,id'],
             'description' => ['nullable', 'string', 'max:255'],
+            // Serviço executado num agendamento (PLANO 1.3): os insumos saem pela conclusão do
+            // agendamento, nunca pela venda. Só item de serviço carrega o vínculo.
+            'appointment_id' => ['nullable', 'integer', 'prohibited_unless:sellable_type,service', new ScopedAppointmentExists($this->user(), $scope)],
         ];
     }
 

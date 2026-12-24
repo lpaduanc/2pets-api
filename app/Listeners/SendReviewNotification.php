@@ -17,11 +17,11 @@ class SendReviewNotification implements ShouldQueue
         try {
             $professional = $review->professional;
             if ($professional) {
-                $stars = str_repeat('★', $review->rating) . str_repeat('☆', 5 - $review->rating);
+                $stars = str_repeat('★', $review->rating).str_repeat('☆', 5 - $review->rating);
                 $professional->notify(new InAppNotification(
                     type: NotificationType::REVIEW_REQUEST,
-                    title: 'Nova avaliacao recebida',
-                    body: "{$review->client->name} avaliou voce: {$stars}",
+                    title: 'Nova avaliação recebida',
+                    body: "{$review->client->name} avaliou você: {$stars}",
                     data: [
                         'review_id' => $review->id,
                         'rating' => $review->rating,

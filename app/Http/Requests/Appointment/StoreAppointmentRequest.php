@@ -21,6 +21,9 @@ use Illuminate\Validation\Rule;
  */
 class StoreAppointmentRequest extends FormRequest
 {
+    use \App\Http\Requests\Concerns\TransportRules;
+    use RecurrenceRules;
+
     public function authorize(): bool
     {
         return true; // Authorization is handled by auth:sanctum middleware
@@ -35,6 +38,7 @@ class StoreAppointmentRequest extends FormRequest
 
             $this->assertPetBelongsToClient($validator);
             $this->assertClientIsOwnClient($validator);
+            $this->validateRecurrenceEnd($validator);
         });
     }
 
@@ -65,7 +69,7 @@ class StoreAppointmentRequest extends FormRequest
         return [
             'client_id' => ['required', 'exists:users,id'],
             'pet_id' => ['required', 'exists:pets,id'],
-            'appointment_date' => ['required', 'date', 'after_or_equal:today'],
+            'appointment_date' => ['required', 'date', 'after_or_equal:'.\App\Support\BusinessClock::todayString()],
             'appointment_time' => ['required', 'date_format:H:i'],
             'duration' => ['nullable', 'integer', 'min:15', 'max:480'],
             // Contrato docs/atendimento-veterinario/10-taxonomia-servico-tipo-atendimento.md
@@ -92,24 +96,32 @@ class StoreAppointmentRequest extends FormRequest
             ],
             'services.*.quantity' => ['nullable', 'numeric', 'min:0.01'],
             'services.*.unit_price' => ['nullable', 'numeric', 'min:0'],
+            // PLANO 2.7: sessão de pacote agendada ("agendar sessão" do pacote) — pacote do
+            // mesmo cliente, não cancelado.
+            'sold_package_id' => ['nullable', 'integer', Rule::exists('sold_packages', 'id')
+                ->where('client_id', $this->input('client_id'))->where(fn ($q) => $q->where('status', '!=', 'cancelled'))],
+            // PLANO 3.1: repetição (cria uma série) e resolução dos conflitos devolvidos no 409.
+            ...$this->recurrenceRules(),
+            // PLANO 3.7: leva e traz no próprio agendamento.
+            ...$this->transportRules(),
         ];
     }
 
     public function messages(): array
     {
         return [
-            'client_id.required' => 'O cliente e obrigatorio.',
-            'client_id.exists' => 'Cliente nao encontrado.',
-            'pet_id.required' => 'O pet e obrigatorio.',
-            'pet_id.exists' => 'Pet nao encontrado.',
-            'appointment_date.required' => 'A data do agendamento e obrigatoria.',
+            'client_id.required' => 'O cliente é obrigatório.',
+            'client_id.exists' => 'Cliente não encontrado.',
+            'pet_id.required' => 'O pet é obrigatório.',
+            'pet_id.exists' => 'Pet não encontrado.',
+            'appointment_date.required' => 'A data do agendamento é obrigatória.',
             'appointment_date.after_or_equal' => 'A data do agendamento deve ser hoje ou no futuro.',
-            'appointment_time.required' => 'O horario e obrigatorio.',
-            'appointment_time.date_format' => 'O horario deve estar no formato HH:mm.',
-            'type.required' => 'O tipo de consulta e obrigatorio.',
-            'type.enum' => 'Tipo de consulta invalido.',
-            'duration.min' => 'A duracao minima e de 15 minutos.',
-            'price.min' => 'O preco deve ser um valor positivo.',
+            'appointment_time.required' => 'O horário é obrigatório.',
+            'appointment_time.date_format' => 'O horário deve estar no formato HH:mm.',
+            'type.required' => 'O tipo de consulta é obrigatório.',
+            'type.enum' => 'Tipo de consulta inválido.',
+            'duration.min' => 'A duração mínima é de 15 minutos.',
+            'price.min' => 'O preço deve ser um valor positivo.',
         ];
     }
 }

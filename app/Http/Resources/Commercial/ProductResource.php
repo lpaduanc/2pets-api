@@ -29,8 +29,10 @@ class ProductResource extends JsonResource
             'ncm' => $this->ncm,
             'cest' => $this->cest,
             'unit_of_sale' => $this->unit_of_sale,
+            'decimal_places_allowed' => (int) $this->decimal_places_allowed,
             'purpose' => $this->purpose?->value,
             'purpose_label' => $this->purpose?->label(),
+            'is_supply' => (bool) $this->is_supply,
 
             'group' => $this->whenLoaded('group', fn () => [
                 'id' => $this->group->id,
@@ -41,6 +43,15 @@ class ProductResource extends JsonResource
                 'name' => $this->brand->name,
             ]),
             'product_group_id' => $this->product_group_id,
+            // PLANO 2.4: centro do cadastro; vazio = herda o do grupo (`CostCenterResolver`).
+            'cost_center_id' => $this->cost_center_id,
+            // Fase 4 fiscal: perfil do cadastro (vazio = herda) e o efetivo {id, name, source},
+            // presente quando o controller resolveu em lote (`TaxProfileResolver`).
+            'tax_profile_id' => $this->tax_profile_id,
+            'effective_tax_profile' => $this->when($this->resource->effectiveTaxProfile !== null, fn (): ?array => $this->resource->effectiveTaxProfile),
+            // PLANO 3.3: balança.
+            'scale_code' => $this->scale_code,
+            'sold_by_weight' => (bool) $this->sold_by_weight,
             'brand_id' => $this->brand_id,
             'immunization_product_id' => $this->immunization_product_id,
 
@@ -49,8 +60,9 @@ class ProductResource extends JsonResource
             // frontend-specialist: `clinic_vet` e recepção têm `products.view` só para o
             // seletor clínico/consulta de preço e não podem ver quanto a clínica paga nem a
             // margem. Esconder aqui, não no front (o campo nem sai no payload).
-            'average_cost' => $this->when($this->canSeeCost($request), fn () => (float) $this->average_cost),
-            'last_cost' => $this->when($this->canSeeCost($request), fn () => (float) $this->last_cost),
+            'average_cost' => $this->when($this->canSeeCost($request), fn () => $this->average_cost),
+            'last_cost' => $this->when($this->canSeeCost($request), fn () => $this->last_cost),
+            'stock_value' => $this->when($this->canSeeCost($request), fn () => $this->stock_value),
             'markup_percent' => $this->when(
                 $this->canSeeCost($request),
                 fn () => $this->markup_percent === null ? null : (float) $this->markup_percent,
@@ -60,9 +72,19 @@ class ProductResource extends JsonResource
                 fn () => $this->commission_percent === null ? null : (float) $this->commission_percent,
             ),
 
+            // Teto do desconto (PLANO 1.4): visível a todos — o PDV precisa dele para avisar
+            // antes do 422, e não revela custo. String de 4 casas, `null` = sem limite.
+            'max_discount_percent' => $this->maxDiscountPercent(),
+
             'stock_quantity' => $this->stock_quantity,
             'min_stock' => $this->min_stock,
             'max_stock' => $this->max_stock,
+            // Parâmetros da projeção de compra (PLANO 3.4); `null` = herda o padrão.
+            'preferred_supplier_id' => $this->preferred_supplier_id,
+            'lead_time_days' => $this->lead_time_days,
+            'target_coverage_days' => $this->target_coverage_days,
+            'purchase_multiple' => $this->purchase_multiple,
+            'use_safety_stock' => (bool) $this->use_safety_stock,
             'stock_situation' => $this->stockSituation(),
             'expiry_date' => $this->expiry_date?->toDateString(),
             'is_expired' => $this->isExpired(),

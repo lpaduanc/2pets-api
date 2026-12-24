@@ -15,6 +15,7 @@ use App\Models\OrganizationMember;
 use App\Models\Service;
 use App\Support\ServiceNameNormalizer;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 final class BookingService
 {
@@ -43,26 +44,37 @@ final class BookingService
 
         $this->validateBookingRequest($dto, $professionalId);
 
-        $appointment = Appointment::create([
-            'professional_id' => $professionalId,
-            'organization_id' => $dto->organizationId,
-            'location_id' => $dto->locationId,
-            'client_id' => $dto->clientId,
-            'pet_id' => $dto->petId,
-            'service_id' => $dto->serviceId,
-            'appointment_date' => $dto->appointmentDate,
-            'duration' => $service->duration,
-            // Achado ao migrar docs/atendimento-veterinario/10-taxonomia-servico-tipo-atendimento.md:
-            // este `create()` nunca preenchia `type`, então TODO agendamento feito pelo tutor
-            // caía no DEFAULT da coluna (`consultation`), não importa o serviço escolhido —
-            // um exame de imagem virava "consulta" para `MedicalRecordEncounterResolver`.
-            // `services.category` é a mesma taxonomia de `appointments.type` desde a fusão.
-            'type' => $service->category,
-            'status' => 'pending',
-            'booking_source' => BookingSource::CLIENT->value,
-            'requires_confirmation' => true,
-            'notes' => $dto->notes,
-        ]);
+        $appointment = DB::transaction(function () use ($dto, $professionalId, $service): Appointment {
+            $appointment = Appointment::create([
+                'professional_id' => $professionalId,
+                'organization_id' => $dto->organizationId,
+                'location_id' => $dto->locationId,
+                'client_id' => $dto->clientId,
+                'pet_id' => $dto->petId,
+                'service_id' => $dto->serviceId,
+                'appointment_date' => $dto->appointmentDate,
+                'duration' => $service->duration,
+                // Achado ao migrar docs/atendimento-veterinario/10-taxonomia-servico-tipo-atendimento.md:
+                // este `create()` nunca preenchia `type`, então TODO agendamento feito pelo tutor
+                // caía no DEFAULT da coluna (`consultation`), não importa o serviço escolhido —
+                // um exame de imagem virava "consulta" para `MedicalRecordEncounterResolver`.
+                // `services.category` é a mesma taxonomia de `appointments.type` desde a fusão.
+                'type' => $service->category,
+                'status' => 'pending',
+                'booking_source' => BookingSource::CLIENT->value,
+                'requires_confirmation' => true,
+                'notes' => $dto->notes,
+            ]);
+
+            // Linha com o preço combinado agora: é dela que a fatura nasce no início do atendimento.
+            $appointment->services()->create([
+                'service_id' => $service->id,
+                'quantity' => 1,
+                'unit_price' => $service->price,
+            ]);
+
+            return $appointment;
+        });
 
         AppointmentBooked::dispatch($appointment);
 

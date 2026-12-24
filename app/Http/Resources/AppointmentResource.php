@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Enums\AppointmentStatus;
 use App\Enums\DepositStatus;
 use App\Models\Invoice;
+use App\Support\Appointment\RebookingTarget;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -35,6 +36,13 @@ class AppointmentResource extends JsonResource
             'reason' => $this->reason,
             'notes' => $this->notes,
             'price' => $this->price ? (float) $this->price : null,
+            // PLANO 2.7: sessão de pacote agendada.
+            'sold_package_id' => $this->sold_package_id,
+            // PLANO 3.1: ocorrência de série — o front abre o diálogo de escopo quando há série.
+            'series_id' => $this->series_id,
+            'occurrence_index' => $this->occurrence_index,
+            'is_exception' => (bool) $this->is_exception,
+            'series' => $this->when($this->series_id !== null && $this->relationLoaded('series'), fn () => $this->series?->summary()),
             'cancellation_reason' => $this->cancellation_reason,
             'cancelled_at' => $this->cancelled_at?->toISOString(),
             'confirmed_at' => $this->confirmed_at?->toISOString(),
@@ -66,6 +74,15 @@ class AppointmentResource extends JsonResource
             'status_label' => $this->getStatusLabel(),
             'type_label' => $this->getTypeLabel(),
 
+            // Serviço agendado pelo tutor (`service_id`) — `null` se o serviço foi excluído.
+            'service_name' => $this->whenLoaded('service', fn (): ?string => $this->service?->name),
+            // "Agendar de novo" (app do tutor): só sai quando as rotas do tutor carregam
+            // `service` e `organization.owner`.
+            'rebooking' => $this->when(
+                $this->relationLoaded('service') && $this->relationLoaded('organization'),
+                fn (): ?array => RebookingTarget::for($this->resource)?->toArray(),
+            ),
+
             // Relationships (only when loaded)
             'client' => new UserResource($this->whenLoaded('client')),
             'professional' => new UserResource($this->whenLoaded('professional')),
@@ -80,6 +97,19 @@ class AppointmentResource extends JsonResource
             // para QUALQUER tipo de agendamento, inclusive `grooming` (não tem MedicalRecord,
             // mas tem fatura igual). `null` até haver serviço/cobrança lançada (invariante 11).
             'invoice_id' => $this->whenLoaded('invoice', fn (?Invoice $invoice): ?int => $invoice?->id, null),
+            'invoice' => $this->when(
+                $this->hasTutorInvoice($request),
+                fn (): ?TutorInvoiceSummaryResource => $this->invoice === null ? null : new TutorInvoiceSummaryResource($this->invoice),
+            ),
+            // PLANO 3.7: leva e traz (só quando carregado).
+            'transport' => $this->whenLoaded('transport', fn () => $this->transport === null ? null : [
+                'id' => $this->transport->id,
+                'type' => $this->transport->type->value,
+                'status' => $this->transport->status->value,
+                'fee' => (string) $this->transport->fee,
+                'distance_km' => $this->transport->distance_km === null ? null : (string) $this->transport->distance_km,
+                'delivery_zone_id' => $this->transport->delivery_zone_id,
+            ]),
 
             // Nested medical data (when loaded)
             'medical_records' => $this->whenLoaded('medicalRecords'),
@@ -90,6 +120,17 @@ class AppointmentResource extends JsonResource
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];
+    }
+
+    /**
+     * Resumo da fatura só na leitura do próprio tutor com `TutorAppointmentRelations`; as rotas do
+     * profissional carregam só `invoice:id,appointment_id` e continuam sem a chave.
+     */
+    private function hasTutorInvoice(Request $request): bool
+    {
+        return $this->client_id === $request->user()?->id
+            && $this->relationLoaded('invoice')
+            && ($this->invoice === null || $this->invoice->relationLoaded('payments'));
     }
 
     /**
@@ -107,9 +148,9 @@ class AppointmentResource extends JsonResource
         return match ($this->type) {
             'consultation' => 'Consulta',
             'surgery' => 'Cirurgia',
-            'vaccination' => 'Vacinacao',
+            'vaccination' => 'Vacinação',
             'exam' => 'Exame',
-            'emergency' => 'Emergencia',
+            'emergency' => 'Emergência',
             'grooming' => 'Banho e Tosa',
             'checkup' => 'Check-up',
             'hospitalization' => 'Internação',

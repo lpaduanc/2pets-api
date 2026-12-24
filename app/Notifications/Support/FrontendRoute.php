@@ -3,6 +3,7 @@
 namespace App\Notifications\Support;
 
 use App\Models\User;
+use App\Support\Appointment\RebookingTarget;
 
 /**
  * Centralized frontend deep-link paths used by notification `action_url` (in-app) and
@@ -18,7 +19,7 @@ final class FrontendRoute
     private const TUTOR_ROLE = 'tutor';
 
     /** Path prefixes served by the professional app (port 9300); everything else is the tutor app. */
-    private const PROFESSIONAL_APP_PREFIXES = ['/professional', '/company', '/admin', '/accept-invitation', '/documento'];
+    private const PROFESSIONAL_APP_PREFIXES = ['/professional', '/company', '/admin', '/accept-invitation', '/documento', '/cotacao'];
 
     public const TUTOR_DASHBOARD = '/tutor/dashboard';
 
@@ -89,6 +90,24 @@ final class FrontendRoute
         return "/orcamento/{$plainToken}";
     }
 
+    /** Página pública de resposta do fornecedor à cotação (PLANO 3.5), servida pelo app pro. */
+    public static function publicPurchaseQuote(string $plainToken): string
+    {
+        return "/cotacao/{$plainToken}";
+    }
+
+    /** Página de agendamento já preenchida — mesmos parâmetros de `rebookingRoute()` no app do tutor. */
+    public static function tutorRebooking(RebookingTarget $target): string
+    {
+        $query = http_build_query(array_filter([
+            'service' => $target->serviceKey,
+            'pet' => $target->petId,
+            'with' => $target->attendantId,
+        ]), encoding_type: PHP_QUERY_RFC3986);
+
+        return "/tutor/agendar/{$target->professionalId}".($query === '' ? '' : "?{$query}");
+    }
+
     public static function tutorPetAuthorizedVets(int $petId): string
     {
         return "/tutor/pets/{$petId}/authorized-vets";
@@ -104,6 +123,12 @@ final class FrontendRoute
     public static function tutorPetHealth(int $petId): string
     {
         return "/tutor/pets/{$petId}/health";
+    }
+
+    /** Seção de medicações dentro da aba "Saúde" — destino do aviso de dose. */
+    public static function tutorPetMedications(int $petId): string
+    {
+        return self::tutorPetHealth($petId).'#medications';
     }
 
     /**

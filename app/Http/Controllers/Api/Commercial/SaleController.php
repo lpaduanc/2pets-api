@@ -139,6 +139,8 @@ class SaleController extends Controller
         if ($type !== 'service') {
             $products = $this->scope->scopeQuery(Product::query(), $user)
                 ->active()
+                // Insumo de serviço (PLANO 1.3) é consumido pela ficha técnica, não vendido no balcão.
+                ->where('is_supply', false)
                 ->with('group:id,name')
                 ->when($term !== '', fn (Builder $q) => $q->where(fn (Builder $inner) => $inner
                     ->where('name', 'ilike', "%{$term}%")
@@ -156,6 +158,8 @@ class SaleController extends Controller
                     'price' => (float) $product->price,
                     'group_name' => $product->group?->name,
                     'stock_quantity' => $product->stock_quantity,
+                    'unit_of_sale' => $product->unit_of_sale,
+                    'decimal_places_allowed' => (int) $product->decimal_places_allowed,
                     'controls_stock' => (bool) $product->controls_stock,
                     'allow_price_override' => (bool) $product->allow_price_override,
                     'commission_percent' => $product->commissionPercent(),
@@ -267,11 +271,16 @@ class SaleController extends Controller
     public function destroyItem(Request $request, int $id, int $itemId): JsonResponse
     {
         $sale = $this->findForUser($request->user(), $id, 'update');
-        $this->sales->removeItem($sale, $itemId);
+        // Último item de um rascunho sem histórico: a venda é descartada e `sale` vem null
+        // (o PDV volta ao carrinho vazio sem deixar venda aberta na lista).
+        if ($this->sales->removeItem($sale, $itemId)) {
+            return response()->json(['message' => 'Item removido. A venda vazia foi descartada.', 'sale' => null, 'discarded' => true]);
+        }
 
         return response()->json([
             'message' => 'Item removido.',
             'sale' => new SaleResource($sale->fresh(Sale::RESOURCE_RELATIONS)),
+            'discarded' => false,
         ]);
     }
 
@@ -296,7 +305,7 @@ class SaleController extends Controller
         $sale = $this->findForUser($request->user(), $id, 'registerReceipt');
         $receipt = $this->sales->registerReceipt($sale, $request->user(), $request->validated());
 
-        return (new SaleReceiptResource($receipt))
+        return (new SaleReceiptResource($receipt->load(['paymentMethod', 'receivables'])))
             ->additional([
                 'message' => 'Recebimento registrado.',
                 'sale' => new SaleResource($sale->fresh(Sale::RESOURCE_RELATIONS)),
@@ -309,7 +318,7 @@ class SaleController extends Controller
     {
         $sale = $this->findForUser($request->user(), $id, 'view');
 
-        return SaleReceiptResource::collection($sale->receipts()->with('paymentMethod')->get());
+        return SaleReceiptResource::collection($sale->receipts()->with(['paymentMethod', 'receivables'])->get());
     }
 
     /**

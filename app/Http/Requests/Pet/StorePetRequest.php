@@ -64,7 +64,7 @@ class StorePetRequest extends FormRequest
             'species' => ['required', 'in:dog,cat,bird,reptile,rodent,fish,other'],
             'breed' => ['nullable', 'string', 'max:255'],
             'breed_id' => ['nullable', 'integer', 'exists:breeds,id'],
-            'birth_date' => ['nullable', 'date', 'before_or_equal:today'],
+            'birth_date' => ['nullable', 'date', 'before_or_equal:'.\App\Support\BusinessClock::todayString()],
             'gender' => ['required', 'in:male,female,unknown'],
 
             // Physical
@@ -79,6 +79,7 @@ class StorePetRequest extends FormRequest
             'neutered' => ['nullable', 'boolean'],
             'is_neutered' => ['nullable', 'in:yes,no,in_progress'],
             'microchip_number' => ['nullable', 'string', 'max:100'],
+            'animal_registry_number' => ['nullable', 'string', 'max:50'],
 
             // Health basics
             'blood_type' => ['nullable', 'string', 'max:50'],
@@ -138,12 +139,12 @@ class StorePetRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'name.required' => 'O nome do pet e obrigatorio.',
-            'species.required' => 'A especie e obrigatoria.',
-            'species.in' => 'Especie invalida.',
-            'gender.required' => 'O sexo e obrigatorio.',
-            'gender.in' => 'Sexo invalido.',
-            'birth_date.before_or_equal' => 'A data de nascimento nao pode ser no futuro.',
+            'name.required' => 'O nome do pet é obrigatório.',
+            'species.required' => 'A espécie é obrigatória.',
+            'species.in' => 'Espécie inválida.',
+            'gender.required' => 'O sexo é obrigatório.',
+            'gender.in' => 'Sexo inválido.',
+            'birth_date.before_or_equal' => 'A data de nascimento não pode ser no futuro.',
             'weight.min' => 'O peso deve ser um valor positivo.',
         ];
     }

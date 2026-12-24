@@ -11,6 +11,8 @@ use Illuminate\Validation\Rule;
 
 class UpdateAppointmentRequest extends FormRequest
 {
+    use RecurrenceRules;
+
     public function authorize(): bool
     {
         return true; // Authorization is handled by auth:sanctum middleware
@@ -39,6 +41,12 @@ class UpdateAppointmentRequest extends FormRequest
             ],
             'services.*.quantity' => ['nullable', 'numeric', 'min:0.01'],
             'services.*.unit_price' => ['nullable', 'numeric', 'min:0'],
+            // PLANO 2.7: o cliente do pacote é conferido no controller (o do agendamento).
+            'sold_package_id' => ['nullable', 'integer', Rule::exists('sold_packages', 'id')->where(fn ($q) => $q->where('status', '!=', 'cancelled'))],
+            // PLANO 3.1: em ocorrência de série, `this` (padrão, vira exceção) ou
+            // `this_and_following` (encerra a série aqui e começa uma nova com as mudanças).
+            'scope' => ['nullable', Rule::in(['this', 'this_and_following'])],
+            ...$this->recurrenceRules(),
         ];
     }
 
@@ -61,11 +69,16 @@ class UpdateAppointmentRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'appointment_time.date_format' => 'O horario deve estar no formato HH:mm.',
-            'type.enum' => 'Tipo de consulta invalido.',
-            'status.in' => 'Status invalido.',
-            'duration.min' => 'A duracao minima e de 15 minutos.',
-            'price.min' => 'O preco deve ser um valor positivo.',
+            'appointment_time.date_format' => 'O horário deve estar no formato HH:mm.',
+            'type.enum' => 'Tipo de consulta inválido.',
+            'status.in' => 'Status inválido.',
+            'duration.min' => 'A duração mínima é de 15 minutos.',
+            'price.min' => 'O preço deve ser um valor positivo.',
         ];
+    }
+
+    public function withValidator(\Illuminate\Contracts\Validation\Validator $validator): void
+    {
+        $validator->after(fn (\Illuminate\Contracts\Validation\Validator $v) => $this->validateRecurrenceEnd($v));
     }
 }

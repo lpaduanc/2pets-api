@@ -24,7 +24,7 @@ class ReviewRejectedNotification extends Notification
     public function toMail($notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Avaliacao nao aprovada - 2pets')
+            ->subject('Avaliação não aprovada - 2pets')
             ->view('emails.review-rejected', [
                 'professionalName' => $this->professionalName,
                 'rejectionReason' => $this->rejectionReason,
@@ -35,8 +35,8 @@ class ReviewRejectedNotification extends Notification
     {
         return [
             'type' => 'review_rejected',
-            'title' => 'Avaliacao nao aprovada',
-            'message' => "Sua avaliacao para {$this->professionalName} nao foi aprovada.",
+            'title' => 'Avaliação não aprovada',
+            'message' => "Sua avaliação para {$this->professionalName} não foi aprovada.",
             'action_url' => FrontendRoute::TUTOR_DASHBOARD,
         ];
     }

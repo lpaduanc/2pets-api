@@ -50,6 +50,15 @@ class AppointmentPolicy
         return $this->isAuthorOrOrganizationOwner($user, $appointment);
     }
 
+    /**
+     * `POST public/booking/{id}/cancel|reschedule`: quem agendou (o tutor) ou quem confirma. O
+     * prefixo `public/` engana: a rota exige login, mas aceitava qualquer usuário logado.
+     */
+    public function changeBooking(User $user, Appointment $appointment): bool
+    {
+        return $appointment->client_id === $user->id || $this->isAuthorOrOrganizationOwner($user, $appointment);
+    }
+
     private function isAuthorOrOrganizationOwner(User $user, Appointment $appointment): bool
     {
         if ($appointment->professional_id === $user->id) {

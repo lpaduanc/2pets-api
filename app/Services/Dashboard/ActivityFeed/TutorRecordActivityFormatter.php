@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Models\Vaccination;
 use App\Notifications\Support\FrontendRoute;
 use App\Services\Audit\AuditDiffFormatter;
+use App\Support\Audit\AuditFieldLabels;
 use Illuminate\Support\Collection;
 use Spatie\Activitylog\Models\Activity;
 
@@ -56,7 +57,7 @@ final class TutorRecordActivityFormatter
 
     private function accountItem(Activity $activity): TutorActivityItem
     {
-        $changedLabels = $this->changedFieldLabels($activity);
+        $changedLabels = AuditFieldLabels::inlineLabels($this->changedFields($activity));
 
         return new TutorActivityItem(
             id: "activity:{$activity->id}",
@@ -111,13 +112,44 @@ final class TutorRecordActivityFormatter
             return "{$petName} foi removido(a) da plataforma.";
         }
 
-        $changedLabels = $this->changedFieldLabels($activity);
-        if ($changedLabels === []) {
+        $changedFields = $this->changedFields($activity);
+
+        if (! in_array('is_lost', $changedFields, true)) {
+            return $this->changedFieldsDescription($petName, $changedFields);
+        }
+
+        $otherFields = array_values(array_diff($changedFields, ['is_lost', 'lost_alert_message', 'lost_since']));
+        $sentences = array_filter([
+            $this->lostStatusDescription($activity, $petName),
+            $this->changedFieldsDescription($petName, $otherFields),
+        ]);
+
+        return $sentences === [] ? null : implode(' ', $sentences);
+    }
+
+    /** Vazio para falso não é notícia: o pet nunca esteve perdido. */
+    private function lostStatusDescription(Activity $activity, string $petName): ?string
+    {
+        $wasLost = (bool) data_get($activity->properties, 'old.is_lost');
+        $isLost = (bool) data_get($activity->properties, 'attributes.is_lost');
+
+        if ($wasLost === $isLost) {
             return null;
         }
 
-        $fields = implode(', ', array_slice($changedLabels, 0, 3));
-        $extra = count($changedLabels) - 3;
+        return "{$petName} foi marcado(a) como ".($isLost ? 'perdido(a).' : 'encontrado(a).');
+    }
+
+    /** @param  list<string>  $changedFields */
+    private function changedFieldsDescription(string $petName, array $changedFields): ?string
+    {
+        $labels = AuditFieldLabels::inlineLabels($changedFields);
+        if ($labels === []) {
+            return null;
+        }
+
+        $fields = implode(', ', array_slice($labels, 0, 3));
+        $extra = count($labels) - 3;
 
         return "Dados de {$petName} atualizados: {$fields}".($extra > 0 ? " e mais {$extra} campo(s)" : '');
     }
@@ -152,12 +184,12 @@ final class TutorRecordActivityFormatter
     /**
      * @return list<string>
      */
-    private function changedFieldLabels(Activity $activity): array
+    private function changedFields(Activity $activity): array
     {
         $props = $activity->properties?->toArray() ?? [];
         $diff = $this->diffFormatter->diff($props['old'] ?? null, $props['attributes'] ?? null);
 
-        return collect($diff)->pluck('label')->map(fn (string $label) => mb_strtolower($label))->all();
+        return array_column($diff, 'field');
     }
 
     /**

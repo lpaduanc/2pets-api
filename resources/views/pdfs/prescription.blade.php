@@ -99,7 +99,7 @@
                         <br><span class="muted">(controlado)</span>
                     @endif
                 </td>
-                <td>{{ $item->dose_value !== null && $item->dose_unit ? $item->dose_value.' '.$item->dose_unit : '—' }}</td>
+                <td>{{ $item->doseLabel() ?? '—' }}</td>
                 <td>{{ $item->routeLabel() ?? '—' }}</td>
                 <td>{{ $item->frequencyLabel() ?? '—' }}</td>
                 <td>{{ $item->duration_text ?? '—' }}</td>

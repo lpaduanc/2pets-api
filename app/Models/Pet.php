@@ -33,6 +33,7 @@ class Pet extends Model
         'neutered',
         'neutered_status',
         'microchip_number',
+        'animal_registry_number',
         'blood_type',
         'allergies',
         'food_types',

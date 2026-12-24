@@ -5,81 +5,51 @@ namespace App\Http\Controllers\Api;
 use App\Enums\PaymentMethod;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Payment\CreatePaymentRequest;
+use App\Http\Resources\PaymentResource;
 use App\Models\Coupon;
 use App\Models\Invoice;
 use App\Models\Payment;
-use App\Services\Payment\PaymentService;
+use App\Services\Payment\GatewayPaymentSynchronizer;
+use App\Services\Payment\InvoiceCheckoutService;
+use App\Services\Payment\PaymentRefundService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 class PaymentController extends Controller
 {
     public function __construct(
-        private readonly PaymentService $paymentService
+        private readonly InvoiceCheckoutService $checkout,
+        private readonly GatewayPaymentSynchronizer $synchronizer,
+        private readonly PaymentRefundService $refunds,
     ) {}
 
+    /** 201 com cobrança nova; 200 quando devolve a que já estava em aberto, igual. */
     public function create(CreatePaymentRequest $request): JsonResponse
     {
-        $validated = $request->validated();
+        $invoice = Invoice::findOrFail($request->validated('invoice_id'));
 
-        $invoice = Invoice::findOrFail($validated['invoice_id']);
+        abort_unless($invoice->client_id === $request->user()->id, 403, 'Esta fatura não é sua.');
 
-        // Verify user owns this invoice
-        if ($invoice->client_id !== $request->user()->id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
+        $payment = $this->checkout->checkout(
+            $invoice,
+            $request->user(),
+            PaymentMethod::from($request->validated('payment_method')),
+        );
 
-        // Check if already paid
-        if ($invoice->status === 'paid') {
-            return response()->json(['message' => 'Invoice already paid'], 422);
-        }
-
-        try {
-            $method = PaymentMethod::from($validated['payment_method']);
-            $installments = $validated['installments'] ?? 1;
-
-            // Validate installments
-            if ($installments > 1 && ! $method->allowsInstallments()) {
-                return response()->json([
-                    'message' => 'Installments not allowed for this payment method',
-                ], 422);
-            }
-
-            $payment = $this->paymentService->createPayment(
-                $invoice,
-                $request->user(),
-                $method,
-                $installments
-            );
-
-            return response()->json([
-                'message' => 'Payment created successfully',
-                'data' => [
-                    'id' => $payment->id,
-                    'status' => $payment->status,
-                    'amount' => $payment->amount,
-                    'method' => $payment->method,
-                    'qr_code' => $payment->metadata['qr_code'] ?? null,
-                    'qr_code_base64' => $payment->metadata['qr_code_base64'] ?? null,
-                    'ticket_url' => $payment->metadata['ticket_url'] ?? null,
-                ],
-            ], 201);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Payment creation failed',
-                'error' => $e->getMessage(),
-            ], 422);
-        }
+        return (new PaymentResource($payment))
+            ->additional(['message' => $payment->wasRecentlyCreated ? 'Cobrança gerada.' : 'Esta cobrança já estava aberta.'])
+            ->response()
+            ->setStatusCode($payment->wasRecentlyCreated ? 201 : 200);
     }
 
-    public function show(Request $request, int $id): JsonResponse
+    public function show(Request $request, int $id): PaymentResource
     {
-        $payment = Payment::where('id', $id)
-            ->where('user_id', $request->user()->id)
-            ->with('invoice')
-            ->firstOrFail();
+        $payment = Payment::where('user_id', $request->user()->id)->findOrFail($id);
 
-        return response()->json(['data' => $payment]);
+        $this->synchronizer->syncIfOpen($payment);
+
+        return new PaymentResource($payment);
     }
 
     public function validateCoupon(Request $request): JsonResponse
@@ -93,7 +63,7 @@ class PaymentController extends Controller
         if (! $coupon || ! $coupon->isValid()) {
             return response()->json([
                 'valid' => false,
-                'message' => 'Cupom invalido ou expirado',
+                'message' => 'Cupom inválido ou expirado',
             ]);
         }
 
@@ -108,35 +78,15 @@ class PaymentController extends Controller
         ]);
     }
 
+    /** Quem pode: `PaymentPolicy::refund`. */
     public function refund(Request $request, int $id): JsonResponse
     {
-        $validated = $request->validate([
-            'amount' => 'nullable|numeric|min:0',
-        ]);
+        $validated = $request->validate(['amount' => ['nullable', 'numeric', 'min:0.01']]);
+        $payment = Payment::with(['invoice', 'appointment'])->findOrFail($id);
+        Gate::forUser($request->user())->authorize('refund', $payment);
 
-        $payment = Payment::findOrFail($id);
+        $this->refunds->refund($payment, isset($validated['amount']) ? (float) $validated['amount'] : null);
 
-        // Only professional/admin can refund
-        if ($request->user()->role !== 'professional' && $request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
-        try {
-            $success = $this->paymentService->refundPayment(
-                $payment,
-                $validated['amount'] ?? null
-            );
-
-            if ($success) {
-                return response()->json(['message' => 'Payment refunded successfully']);
-            }
-
-            return response()->json(['message' => 'Refund failed'], 422);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Refund failed',
-                'error' => $e->getMessage(),
-            ], 422);
-        }
+        return response()->json(['message' => 'Pagamento reembolsado.']);
     }
 }

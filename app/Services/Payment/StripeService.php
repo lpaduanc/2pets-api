@@ -18,12 +18,10 @@ use Illuminate\Support\Str;
 final class StripeService
 {
     private string $secretKey;
-    private string $webhookSecret;
 
     public function __construct()
     {
         $this->secretKey = config('services.stripe.secret_key', '');
-        $this->webhookSecret = config('services.stripe.webhook_secret', '');
 
         if ($this->isConfigured()) {
             \Stripe\Stripe::setApiKey($this->secretKey);
@@ -45,9 +43,9 @@ final class StripeService
     /**
      * Cria um PaymentIntent no Stripe.
      *
-     * @param  float  $amount      Valor em reais (ex: 150.00)
-     * @param  string $currency    Moeda ISO 4217 (default: brl)
-     * @param  array  $metadata    Metadados adicionais
+     * @param  float  $amount  Valor em reais (ex: 150.00)
+     * @param  string  $currency  Moeda ISO 4217 (default: brl)
+     * @param  array  $metadata  Metadados adicionais
      * @return array{id: string, client_secret: string, status: string, amount: int, currency: string}
      */
     public function createPaymentIntent(float $amount, string $currency = 'brl', array $metadata = []): array
@@ -146,8 +144,8 @@ final class StripeService
     /**
      * Cria um reembolso total ou parcial.
      *
-     * @param  string     $paymentIntentId  ID do PaymentIntent original
-     * @param  float|null $amount           Valor em reais para reembolso parcial (null = total)
+     * @param  string  $paymentIntentId  ID do PaymentIntent original
+     * @param  float|null  $amount  Valor em reais para reembolso parcial (null = total)
      * @return array{id: string, status: string, amount: int, payment_intent: string}
      */
     public function createRefund(string $paymentIntentId, ?float $amount = null): array
@@ -244,7 +242,7 @@ final class StripeService
     /**
      * Cria uma assinatura recorrente para o usuario.
      *
-     * @param  string $priceId  ID do Price no Stripe (ex: price_xxx)
+     * @param  string  $priceId  ID do Price no Stripe (ex: price_xxx)
      * @return array{id: string, status: string, current_period_start: int, current_period_end: int, customer: string, client_secret: string|null}
      */
     public function createSubscription(User $user, string $priceId): array
@@ -307,8 +305,8 @@ final class StripeService
     /**
      * Cancela uma assinatura existente.
      *
-     * @param  string $subscriptionId  ID da assinatura no Stripe
-     * @return bool   True se cancelou com sucesso
+     * @param  string  $subscriptionId  ID da assinatura no Stripe
+     * @return bool True se cancelou com sucesso
      */
     public function cancelSubscription(string $subscriptionId): bool
     {
@@ -336,49 +334,6 @@ final class StripeService
     }
 
     // =========================================================================
-    // Webhooks
-    // =========================================================================
-
-    /**
-     * Valida a assinatura de um webhook do Stripe.
-     *
-     * @return array|null  O payload do evento ou null se invalido
-     */
-    public function validateWebhookSignature(string $payload, string $sigHeader): ?array
-    {
-        if (! $this->isConfigured() || empty($this->webhookSecret)) {
-            return $this->mockValidateWebhookSignature($payload);
-        }
-
-        try {
-            $event = \Stripe\Webhook::constructEvent(
-                $payload,
-                $sigHeader,
-                $this->webhookSecret
-            );
-
-            Log::info('StripeService: Webhook validado', [
-                'event_type' => $event->type,
-                'event_id' => $event->id,
-            ]);
-
-            return $event->toArray();
-        } catch (\Stripe\Exception\SignatureVerificationException $e) {
-            Log::warning('StripeService: Assinatura de webhook invalida', [
-                'error' => $e->getMessage(),
-            ]);
-
-            return null;
-        } catch (\UnexpectedValueException $e) {
-            Log::warning('StripeService: Payload de webhook invalido', [
-                'error' => $e->getMessage(),
-            ]);
-
-            return null;
-        }
-    }
-
-    // =========================================================================
     // Mock methods (fallback para desenvolvimento sem chaves)
     // =========================================================================
 
@@ -390,11 +345,11 @@ final class StripeService
             'metadata' => $metadata,
         ]);
 
-        $mockId = 'pi_mock_' . Str::random(24);
+        $mockId = 'pi_mock_'.Str::random(24);
 
         return [
             'id' => $mockId,
-            'client_secret' => $mockId . '_secret_' . Str::random(16),
+            'client_secret' => $mockId.'_secret_'.Str::random(16),
             'status' => 'requires_payment_method',
             'amount' => $amountCents,
             'currency' => $currency,
@@ -419,7 +374,7 @@ final class StripeService
     {
         Log::warning('StripeService [MOCK]: createRefund - Stripe nao configurado, usando dados simulados', $params);
 
-        $mockRefundId = 're_mock_' . Str::random(24);
+        $mockRefundId = 're_mock_'.Str::random(24);
 
         return [
             'id' => $mockRefundId,
@@ -436,7 +391,7 @@ final class StripeService
             'email' => $user->email,
         ]);
 
-        $mockCustomerId = 'cus_mock_' . Str::random(14);
+        $mockCustomerId = 'cus_mock_'.Str::random(14);
 
         $user->update(['stripe_customer_id' => $mockCustomerId]);
 
@@ -450,7 +405,7 @@ final class StripeService
             'price_id' => $priceId,
         ]);
 
-        $mockSubId = 'sub_mock_' . Str::random(24);
+        $mockSubId = 'sub_mock_'.Str::random(24);
         $now = now();
 
         $user->update(['stripe_subscription_id' => $mockSubId]);
@@ -460,7 +415,7 @@ final class StripeService
             'status' => 'trialing',
             'current_period_start' => $now->timestamp,
             'current_period_end' => $now->addDays(30)->timestamp,
-            'customer' => $user->stripe_customer_id ?? 'cus_mock_' . Str::random(14),
+            'customer' => $user->stripe_customer_id ?? 'cus_mock_'.Str::random(14),
             'client_secret' => null,
         ];
     }
@@ -472,12 +427,5 @@ final class StripeService
         ]);
 
         return true;
-    }
-
-    private function mockValidateWebhookSignature(string $payload): ?array
-    {
-        Log::warning('StripeService [MOCK]: validateWebhookSignature - Stripe nao configurado, aceitando payload sem validacao');
-
-        return json_decode($payload, true);
     }
 }

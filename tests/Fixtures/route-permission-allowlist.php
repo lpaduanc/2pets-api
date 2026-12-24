@@ -76,6 +76,7 @@ return [
     'GET api/lgpd/consent',
     'GET api/lgpd/export',
     'GET api/lost-pets',
+    'GET api/me/medication-doses',
     'GET api/me/pending-links',
     'GET api/me/permissions',
     'GET api/me/professional-profile',
@@ -132,6 +133,50 @@ return [
     'GET api/professional/client-origins',
     'GET api/professional/client-segments',
     'GET api/professional/client-segments/{client_segment}',
+    // Centros de custo (PLANO 2.4): leitura no escopo da organização; escrita com permissão.
+    'GET api/professional/cost-centers',
+    'GET api/professional/cost-centers/{id}',
+    // Metas de venda (PLANO 2.5): permissão pelo cargo na organização, no controller.
+    'GET api/professional/sales-goals',
+    'GET api/professional/sales-goals/progress',
+    'POST api/professional/sales-goals',
+    'PUT api/professional/sales-goals/{id}',
+    'PATCH api/professional/sales-goals/{id}',
+    'DELETE api/professional/sales-goals/{id}',
+    // Promoções (PLANO 3.2): `promotions.manage` pelo cargo na organização, no controller;
+    // evaluate pela policy da venda.
+    'GET api/professional/promotions',
+    'GET api/professional/promotions/{id}',
+    'POST api/professional/promotions',
+    'POST api/professional/promotions/simulate',
+    'PUT api/professional/promotions/{id}',
+    'PATCH api/professional/promotions/{id}',
+    'DELETE api/professional/promotions/{id}',
+    'POST api/professional/pdv/cart/evaluate',
+    // Granel e balança (PLANO 3.3): escopo da organização; escrita com `products.update` pelo cargo.
+    'GET api/professional/stock/product-conversions',
+    'POST api/professional/stock/product-conversions',
+    'PUT api/professional/stock/product-conversions/{id}',
+    'PATCH api/professional/stock/product-conversions/{id}',
+    'DELETE api/professional/stock/product-conversions/{id}',
+    'GET api/professional/stock/package-openings',
+    'POST api/professional/stock/package-openings',
+    'GET api/professional/stock/scale-settings',
+    'PUT api/professional/stock/scale-settings',
+    'GET api/professional/stock/scale-export',
+    'POST api/professional/pdv/scale-barcode',
+    // Projeção de compra (PLANO 3.4): gerar pedidos exige `products.update` pelo cargo (no controller).
+    'POST api/professional/stock/purchase-suggestions/orders',
+    // Cotação com fornecedores (PLANO 3.5): escopo da organização; escrita com `products.update` pelo cargo (no controller).
+    'GET api/professional/purchase-quotes',
+    'POST api/professional/purchase-quotes',
+    'GET api/professional/purchase-quotes/{id}',
+    'PUT api/professional/purchase-quotes/{id}',
+    'PATCH api/professional/purchase-quotes/{id}',
+    'DELETE api/professional/purchase-quotes/{id}',
+    'GET api/professional/purchase-quotes/{id}/comparison',
+    'POST api/professional/purchase-quotes/{id}/send',
+    'POST api/professional/purchase-quotes/{id}/orders',
     'GET api/professional/clients',
     'GET api/professional/clients/{client}',
     'GET api/professional/clients/{id}/message-history',
@@ -179,6 +224,7 @@ return [
     'GET api/professional/sales/{id}',
     'GET api/professional/sales/{id}/receipts',
     'GET api/professional/services',
+    'GET api/professional/services/{id}/supplies',
     'GET api/professional/services/{service}',
     'GET api/professional/stock-counts',
     'GET api/professional/stock-counts/{stock_count}',
@@ -261,6 +307,7 @@ return [
     'POST api/lgpd/delete-account',
     'POST api/logout',
     'POST api/lost-pets/{alertId}/found',
+    'POST api/me/medication-doses',
     'POST api/me/professional-profile/signature',
     'POST api/me/quotes/{id}/approve',
     'POST api/me/quotes/{id}/reject',
@@ -312,6 +359,8 @@ return [
     'POST api/professional/clients',
     'POST api/professional/clients/{id}/invite',
     'POST api/professional/clients/{id}/messages',
+    // Cadastro de pet para cliente da carteira: mesma checagem de `GET clients/{id}/pets`.
+    'POST api/professional/clients/{id}/pets',
     'POST api/professional/clients/{id}/tags',
     'POST api/professional/hospitalizations',
     'POST api/professional/hospitalizations/{id}/care-logs',
@@ -338,6 +387,7 @@ return [
     'POST api/professional/purchase-orders/{id}/receive',
     'POST api/professional/purchase-orders/{id}/send',
     'POST api/professional/purchases',
+    'POST api/professional/purchases/cost-preview',
     'POST api/professional/purchases/xml-preview',
     'POST api/professional/purchases/{id}/cancel',
     'POST api/professional/purchases/{id}/receive',
@@ -348,13 +398,34 @@ return [
     'POST api/professional/quotes/{id}/revise',
     'POST api/professional/quotes/{id}/send',
     'POST api/professional/sale-returns',
+    'POST api/professional/sales/{sale}/returns/preview',
     'POST api/professional/sales',
     'POST api/professional/sales/{id}/cancel',
     'POST api/professional/sales/{id}/convert',
     'POST api/professional/sales/{id}/discount',
     'POST api/professional/sales/{id}/items',
     'POST api/professional/sales/{id}/receipts',
+    // Prévia da taxa do recebimento (plano 1.1): mesma autorização do POST de recebimento acima.
+    'POST api/professional/sales/receipts/simulate-fee',
+    // PLANO 1.4: brinde/cortesia/retorno e fechamento de saldo zero. A permissão
+    // `sales.grant_courtesy` é do cargo na organização da venda (`CourtesyAuthorizer`) — o
+    // middleware leria o papel Spatie global; o fechamento usa a `SalePolicy::registerReceipt`.
+    // "Concluir venda": mesma `SalePolicy::registerReceipt` do recebimento.
+    'POST api/professional/sales/{id}/complete',
+    'POST api/professional/sales/{id}/finalize',
+    // PLANO 2.1: `finance.anticipation` julgada pelo cargo nas organizações do escopo.
+    'GET api/professional/receivables/anticipations',
+    'POST api/professional/receivables/anticipations',
+    'POST api/professional/receivables/anticipations/simulate',
+    'POST api/professional/receivables/anticipations/{id}/cancel',
+    // PLANO 2.3: `sales.cancel_receipt` julgada pelo cargo na organização da venda.
+    'POST api/professional/sales/{id}/receipts/{receiptId}/cancel',
+    // PLANO 1.5: `reports.profitability` julgada pelo cargo na organização da venda.
+    'GET api/professional/sales/{id}/profitability',
+    'PUT api/professional/sales/{id}/items/{itemId}/courtesy',
+    'DELETE api/professional/sales/{id}/items/{itemId}/courtesy',
     'POST api/professional/services',
+    'POST api/professional/services/cost-preview',
     'POST api/professional/stock-counts',
     'POST api/professional/stock-counts/{id}/close',
     'POST api/professional/stock-exit-reasons',
@@ -419,6 +490,7 @@ return [
     'PUT api/professional/purchase-orders/{purchase_order}',
     'PUT api/professional/purchases/{purchase}',
     'PUT api/professional/quotes/{id}',
+    'PUT api/professional/services/{id}/supplies',
     'PUT api/professional/services/{service}',
     'PUT api/professional/stock-counts/{id}/items',
     'PUT api/professional/stock-exit-reasons/{stock_exit_reason}',
@@ -427,4 +499,35 @@ return [
     'PUT api/professional/vaccinations/{vaccination}',
     'PUT api/profile',
     'PUT api/reminders/preferences',
+
+    // ── Rotas posteriores a 2026-09-21, autorizadas fora do `permission:...` ──────────────
+    // Dados do PRÓPRIO usuário logado (tutor): o controller só lê/escreve registros do
+    // `$request->user()`; não há "permissão" a conceder além de estar autenticado.
+    'GET api/me/search-location',
+    'PUT api/me/search-location',
+    'GET api/wallet',
+    'GET api/wallet/catalog',
+    'POST api/wallet/expenses',
+    'PUT api/wallet/expenses/{id}',
+    'PATCH api/wallet/expenses/{id}',
+    'DELETE api/wallet/expenses/{id}',
+    'POST api/wallet/expenses/{id}/repeat',
+    'GET api/wallet/recurring',
+    'PATCH api/wallet/recurring/{id}',
+    'DELETE api/wallet/recurring/{id}',
+    // Grupo `admin` protegido por `AdminMiddleware`, mesma régua de `api/admin/users*` acima.
+    'GET api/admin/catalog-products',
+    'GET api/admin/catalog-brands',
+    'POST api/admin/catalog-products/fetch-images',
+    'PUT api/admin/catalog-products/{id}',
+    'POST api/admin/catalog-products/{id}/image',
+    // 2pets Admin: middleware `backoffice` (só equipe da plataforma); sessão própria, sem
+    // permissão granular a declarar.
+    'GET api/backoffice/auth/me',
+    'POST api/backoffice/auth/logout',
+    // Sessão impersonada: `ImpersonationSessionController::impersonationToken()` recusa
+    // qualquer token que não seja o da impersonação aberta pelo 2pets Admin.
+    'GET api/auth/impersonation/users',
+    'POST api/auth/impersonation/switch/{id}',
+    'POST api/auth/impersonation/stop',
 ];

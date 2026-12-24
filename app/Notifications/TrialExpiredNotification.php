@@ -23,7 +23,7 @@ class TrialExpiredNotification extends Notification
     public function toMail($notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Periodo de teste expirado - 2pets')
+            ->subject('Período de teste expirado - 2pets')
             ->view('emails.trial-expired', [
                 'planName' => $this->planName,
             ]);
@@ -34,7 +34,7 @@ class TrialExpiredNotification extends Notification
         return [
             'type' => 'trial_expired',
             'title' => 'Trial expirado',
-            'message' => "Seu periodo de teste do plano {$this->planName} expirou. Assine para continuar.",
+            'message' => "Seu período de teste do plano {$this->planName} expirou. Assine para continuar.",
             'action_url' => FrontendRoute::TUTOR_SUBSCRIPTION,
         ];
     }

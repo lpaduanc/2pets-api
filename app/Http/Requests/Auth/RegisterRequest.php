@@ -5,6 +5,7 @@ namespace App\Http\Requests\Auth;
 use App\DataTransferObjects\Cnpj;
 use App\Enums\ProfessionalType;
 use App\Http\Requests\Concerns\FormatsDuplicateFieldErrors;
+use App\Rules\CnpjFormat;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -66,7 +67,7 @@ class RegisterRequest extends FormRequest
             ])],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
             'additional_data' => ['array', 'nullable'],
-            'additional_data.cnpj' => ['nullable', 'digits:'.Cnpj::DIGIT_COUNT],
+            'additional_data.cnpj' => ['nullable', new CnpjFormat],
             'additional_data.employee_count' => ['nullable', 'string', 'max:50'],
             'additional_data.message' => ['nullable', 'string', 'max:1000'],
         ];
@@ -75,15 +76,15 @@ class RegisterRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'name.required' => 'O nome e obrigatorio.',
-            'email.required' => 'O e-mail e obrigatorio.',
-            'email.unique' => 'Este e-mail ja esta cadastrado.',
-            'phone.required' => 'O telefone e obrigatorio.',
-            'user_type.required' => 'O tipo de usuario e obrigatorio.',
-            'user_type.in' => 'Tipo de usuario invalido.',
-            'password.required' => 'A senha e obrigatoria.',
+            'name.required' => 'O nome é obrigatório.',
+            'email.required' => 'O e-mail é obrigatório.',
+            'email.unique' => 'Este e-mail já está cadastrado.',
+            'phone.required' => 'O telefone é obrigatório.',
+            'user_type.required' => 'O tipo de usuário é obrigatório.',
+            'user_type.in' => 'Tipo de usuário inválido.',
+            'password.required' => 'A senha é obrigatória.',
             'password.min' => 'A senha deve ter pelo menos 8 caracteres.',
-            'password.confirmed' => 'As senhas nao conferem.',
+            'password.confirmed' => 'As senhas não conferem.',
         ];
     }
 }

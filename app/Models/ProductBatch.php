@@ -31,7 +31,7 @@ class ProductBatch extends Model
     {
         return [
             'expires_at' => 'date',
-            'quantity' => 'integer',
+            'quantity' => 'decimal:4',
             'unit_cost' => 'decimal:4',
         ];
     }

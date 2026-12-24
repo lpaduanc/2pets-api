@@ -111,6 +111,18 @@ class PrescriptionItem extends Model
         return $this->commercial_name ?? $this->active_ingredient ?? 'Medicamento sem nome';
     }
 
+    /** "0,1 mg", nunca "0.100 mg": em pt-BR "10.000 mg" se lê dez mil. */
+    public function doseLabel(): ?string
+    {
+        if ($this->dose_value === null || $this->dose_unit === null) {
+            return null;
+        }
+
+        $value = rtrim(rtrim((string) $this->dose_value, '0'), '.');
+
+        return str_replace('.', ',', $value)." {$this->dose_unit}";
+    }
+
     /**
      * Rótulo de via pronto para texto server-renderizado (PDF, lembrete). `other` sempre
      * acompanha texto livre (contrato §4) — cai no rótulo genérico quando a nota está vazia.

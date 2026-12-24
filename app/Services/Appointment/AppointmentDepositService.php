@@ -3,6 +3,7 @@
 namespace App\Services\Appointment;
 
 use App\Contracts\PaymentGatewayInterface;
+use App\DataTransferObjects\Payment\PayerProfile;
 use App\Enums\DepositStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentPurpose;
@@ -12,6 +13,9 @@ use App\Events\AppointmentDepositPaid;
 use App\Models\Appointment;
 use App\Models\Payment;
 use App\Models\Service;
+use App\Services\Invoice\DepositInvoiceLinker;
+use App\Services\Payment\GatewayPaymentRefresher;
+use App\Services\Payment\InvoiceSettlementService;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -22,9 +26,18 @@ use Illuminate\Support\Facades\Log;
  */
 final class AppointmentDepositService
 {
+    /**
+     * O tutor recebe o Pix do sinal por notificação e não tem como gerar outro: precisa de mais
+     * prazo que o da fatura, que nasce com a tela aberta. É o padrão do Mercado Pago.
+     */
+    private const PIX_EXPIRATION_HOURS = 24;
+
     public function __construct(
         private readonly DepositConfigResolver $configResolver,
         private readonly PaymentGatewayInterface $gateway,
+        private readonly GatewayPaymentRefresher $refresher,
+        private readonly DepositInvoiceLinker $invoiceLinker,
+        private readonly InvoiceSettlementService $settlement,
     ) {}
 
     /**
@@ -92,15 +105,12 @@ final class AppointmentDepositService
             $result = $this->gateway->createPayment(
                 $amount,
                 PaymentMethod::PIX,
-                [
-                    'email' => $client->email,
-                    'name' => $client->name,
-                    'document' => $client->cpf ?? $client->cnpj,
-                ],
+                PayerProfile::fromUser($client)->toArray(),
                 1,
                 [
                     'description' => "Sinal do agendamento #{$appointment->id}",
                     'external_reference' => "appointment-deposit-{$appointment->id}",
+                    'expires_at' => now()->addHours(self::PIX_EXPIRATION_HOURS),
                 ],
             );
         } catch (\Throwable $exception) {
@@ -130,6 +140,8 @@ final class AppointmentDepositService
             'method' => PaymentMethod::PIX->value,
             'amount' => $amount,
             'status' => $result['status'],
+            'paid_at' => $result['status'] === PaymentStatus::PAID->value ? now() : null,
+            'expires_at' => $result['expires_at'] ?? null,
             'metadata' => [
                 'qr_code' => $result['qr_code'] ?? null,
                 'qr_code_base64' => $result['qr_code_base64'] ?? null,
@@ -139,29 +151,49 @@ final class AppointmentDepositService
     }
 
     /**
-     * Chamado pelo job de webhook (`ProcessPaymentWebhook`) quando `$payment->purpose` é
-     * `deposit` — nunca passa por `PaymentService::updatePaymentStatus()` (aquele método
-     * assume fatura, e sinal não tem).
+     * Traz o status do sinal do gateway (`GatewayPaymentSynchronizer`). Sinal pago marca o
+     * agendamento, abate da fatura se ela já existir e avisa o profissional uma vez só.
+     *
+     * @return bool `false` quando o gateway não respondeu
      */
-    public function syncStatusFromGateway(Payment $payment): void
+    public function syncStatusFromGateway(Payment $payment): bool
     {
-        $status = $this->gateway->getPaymentStatus($payment->gateway_payment_id);
-        $payment->update(['status' => $status]);
+        $paidAppointment = null;
 
-        if ($status !== PaymentStatus::PAID->value) {
-            return;
+        $answered = $this->refresher->refresh($payment, function (Payment $deposit, PaymentStatus $status) use (&$paidAppointment): void {
+            if ($status === PaymentStatus::PAID) {
+                $paidAppointment = $this->markAsPaid($deposit);
+            }
+
+            if ($status === PaymentStatus::REFUNDED) {
+                $this->settlement->reflectRefund($deposit);
+            }
+        });
+
+        if ($paidAppointment !== null) {
+            AppointmentDepositPaid::dispatch($paidAppointment->fresh(), $payment);
         }
 
-        $payment->update(['paid_at' => $payment->paid_at ?? now()]);
+        return $answered;
+    }
 
-        $appointment = $payment->appointment;
+    /** O agendamento, se foi este pagamento que quitou o sinal. */
+    private function markAsPaid(Payment $deposit): ?Appointment
+    {
+        $appointment = Appointment::query()->lockForUpdate()->find($deposit->appointment_id);
 
-        if ($appointment === null || $appointment->deposit_status === DepositStatus::PAID->value) {
-            return;
+        if ($appointment === null) {
+            return null;
+        }
+
+        $this->invoiceLinker->link($appointment);
+
+        if ($appointment->deposit_status === DepositStatus::PAID->value) {
+            return null;
         }
 
         $appointment->update(['deposit_status' => DepositStatus::PAID->value]);
 
-        AppointmentDepositPaid::dispatch($appointment->fresh(), $payment);
+        return $appointment;
     }
 }
