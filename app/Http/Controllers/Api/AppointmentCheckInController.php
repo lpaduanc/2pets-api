@@ -4,23 +4,23 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AppointmentResource;
-use App\Models\Appointment;
+use App\Services\Booking\Agenda\AgendaTeam;
 use App\Services\Booking\AppointmentCheckInService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
  * POST professional/appointments/{id}/check-in — item 21 do backlog gap-simplesvet.
- * `where('professional_id', ...)` garante que o agendamento é deste profissional, mesmo
- * padrão de `ConsultationController::start()`.
+ * Check-in é recepção: vale para o próprio profissional ou para quem gere a agenda da equipe
+ * (`AgendaTeam`). Iniciar o atendimento continua só de quem atende.
  */
 class AppointmentCheckInController extends Controller
 {
-    public function __construct(private readonly AppointmentCheckInService $checkInService) {}
+    public function __construct(private readonly AppointmentCheckInService $checkInService, private readonly AgendaTeam $agendaTeam) {}
 
     public function __invoke(Request $request, int $id): JsonResponse
     {
-        $appointment = Appointment::where('professional_id', $request->user()->id)->findOrFail($id);
+        $appointment = $this->agendaTeam->findManageable($request->user(), $id);
         $appointment = $this->checkInService->checkIn($appointment);
 
         return response()->json([

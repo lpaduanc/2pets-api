@@ -32,8 +32,8 @@ Schedule::command('reminders:medication-doses')->everyFiveMinutes()
  * `notifications:send` nunca esteve agendado — achado na Fase 8 junto com a migration
  * ausente de `scheduled_notifications` (a tabela existir não adianta nada se o comando
  * nunca roda sozinho). Cadência derivada da janela mais apertada que o próprio comando
- * define (`SendScheduledNotifications::sendAppointmentReminders()`): o lembrete de 2h
- * dispara para `appointment_date` entre `now()+1h50` e `now()+2h10` — uma janela de
+ * define (`AppointmentReminderSender`): o lembrete de 2h
+ * dispara para consultas que começam entre 1h50 e 2h10 a partir de agora — uma janela de
  * SÓ 20 minutos (a de 24h tem a mesma largura). Rodar a cada 10 minutos garante DUAS
  * execuções dentro de qualquer janela de 20 minutos em operação normal — margem de
  * segurança caso uma execução atrase ou seja pulada por `withoutOverlapping()`, sem

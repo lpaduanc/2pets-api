@@ -13,6 +13,7 @@ use App\Events\AppointmentRescheduled;
 use App\Models\Appointment;
 use App\Models\OrganizationMember;
 use App\Models\Service;
+use App\Support\BusinessClock;
 use App\Support\ServiceNameNormalizer;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -53,6 +54,8 @@ final class BookingService
                 'pet_id' => $dto->petId,
                 'service_id' => $dto->serviceId,
                 'appointment_date' => $dto->appointmentDate,
+                // É daqui que a agenda e o app do tutor leem a hora.
+                'appointment_time' => $dto->appointmentDate->format('H:i'),
                 'duration' => $service->duration,
                 // Achado ao migrar docs/atendimento-veterinario/10-taxonomia-servico-tipo-atendimento.md:
                 // este `create()` nunca preenchia `type`, então TODO agendamento feito pelo tutor
@@ -108,6 +111,7 @@ final class BookingService
 
         $appointment->update([
             'appointment_date' => $newDate,
+            'appointment_time' => $newDate->format('H:i'),
             'status' => 'pending',
             'confirmed_at' => null,
         ]);
@@ -217,7 +221,7 @@ final class BookingService
 
     private function validateBookingRequest(BookingRequestDTO $dto, int $professionalId): void
     {
-        if ($dto->appointmentDate->isPast()) {
+        if ($dto->appointmentDate->lessThan(BusinessClock::wallNow())) {
             throw new \InvalidArgumentException('Cannot book appointments in the past');
         }
 
@@ -239,7 +243,7 @@ final class BookingService
 
     private function validateReschedule(Appointment $appointment, Carbon $newDate): void
     {
-        if ($newDate->isPast()) {
+        if ($newDate->lessThan(BusinessClock::wallNow())) {
             throw new \InvalidArgumentException('Cannot reschedule to past date');
         }
 

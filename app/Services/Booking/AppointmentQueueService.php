@@ -2,6 +2,7 @@
 
 namespace App\Services\Booking;
 
+use App\Http\Resources\AgendaAppointmentResource;
 use App\Models\Appointment;
 use App\Models\OrganizationMember;
 use App\Models\User;
@@ -65,7 +66,8 @@ final class AppointmentQueueService
             ->whereIn('professional_id', $professionalIds)
             ->where('appointment_date', '>=', $startOfDay)
             ->where('appointment_date', '<', $startOfNextDay)
-            ->with(['pet', 'client', 'professional', 'service', 'appointmentType'])
+            // O profissional vai só como `professional_id`: a agenda já tem os nomes da equipe.
+            ->with(AgendaAppointmentResource::RELATIONS)
             ->orderBy('appointment_time')
             ->get();
     }

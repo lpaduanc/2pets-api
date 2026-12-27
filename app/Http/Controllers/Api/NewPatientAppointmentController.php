@@ -40,7 +40,7 @@ class NewPatientAppointmentController extends Controller
         }
 
         $result = $this->newPatientAppointmentService->handle(
-            $request->user(),
+            $request->targetProfessional(),
             $request->validated(),
             $request->ip(),
             $request->userAgent(),

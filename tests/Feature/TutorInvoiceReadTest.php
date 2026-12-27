@@ -147,7 +147,7 @@ class TutorInvoiceReadTest extends TestCase
         );
         $appointment = Appointment::create([
             'professional_id' => $this->vet->id, 'client_id' => $this->tutor->id, 'pet_id' => $this->pet->id,
-            'service_id' => $service->id, 'appointment_date' => now(), 'type' => 'consultation', 'status' => $appointmentStatus,
+            'service_id' => $service->id, 'appointment_date' => \App\Support\BusinessClock::todayString(), 'type' => 'consultation', 'status' => $appointmentStatus,
         ]);
 
         return Invoice::create([

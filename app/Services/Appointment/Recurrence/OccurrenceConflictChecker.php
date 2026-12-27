@@ -7,6 +7,7 @@ use App\Models\Availability;
 use App\Models\BlockedTime;
 use App\Models\Holiday;
 use App\Services\Booking\StaffTimeOffChecker;
+use App\Support\BusinessClock;
 use Carbon\CarbonImmutable;
 
 /**
@@ -53,14 +54,14 @@ final class OccurrenceConflictChecker
 
         $other = $this->overlapping($professionalId, $start, $end, $ignoreAppointmentIds);
 
-        return $other === null ? null : ['reason' => 'overlap', 'detail' => sprintf('Conflita com outro agendamento às %s.', $other->appointment_time?->format('H:i'))];
+        return $other === null ? null : ['reason' => 'overlap', 'detail' => sprintf('Conflita com outro agendamento às %s.', $other->startsAt()->format('H:i'))];
     }
 
     private function isBlocked(int $professionalId, ?int $organizationId, CarbonImmutable $start, CarbonImmutable $end): bool
     {
         return BlockedTime::query()
-            ->where('start_datetime', '<', $end)
-            ->where('end_datetime', '>', $start)
+            ->where('start_datetime', '<', BusinessClock::instantOf($end))
+            ->where('end_datetime', '>', BusinessClock::instantOf($start))
             ->where(fn ($q) => $q->where('professional_id', $professionalId)
                 ->when($organizationId !== null, fn ($broad) => $broad->orWhere(fn ($b) => $b->whereNull('professional_id')->where('organization_id', $organizationId))))
             ->exists();
@@ -94,7 +95,7 @@ final class OccurrenceConflictChecker
             ->when($ignore !== [], fn ($q) => $q->whereNotIn('id', $ignore))
             ->get(['id', 'appointment_date', 'appointment_time', 'duration'])
             ->first(function (Appointment $a) use ($start, $end): bool {
-                $otherStart = CarbonImmutable::parse($start->toDateString().' '.($a->appointment_time?->format('H:i') ?? '00:00'));
+                $otherStart = CarbonImmutable::parse($a->startsAt()->format('Y-m-d H:i'));
 
                 return $start->lt($otherStart->addMinutes($a->duration ?? 30)) && $end->gt($otherStart);
             });

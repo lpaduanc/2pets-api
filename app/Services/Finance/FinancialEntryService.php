@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\Commercial\CommercialScopeResolver;
 use App\Services\Finance\CostCenter\CostCenterAllocator;
 use App\Services\Finance\CostCenter\FinancialEntryAllocationService;
+use App\Support\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
@@ -108,20 +109,21 @@ final class FinancialEntryService
     }
 
     /**
-     * Baixa reversível. Aceita baixa parcial (`paid_amount < net_amount`).
+     * Baixa reversível. Aceita baixa parcial: `paid_amount` é o valor DESTE pagamento e soma aos
+     * anteriores. A linha é travada: duas baixas simultâneas não podem partir do mesmo saldo.
      *
      * @param  array<string, mixed>  $data
      */
     public function settle(FinancialEntry $entry, User $user, array $data): FinancialEntry
     {
-        abort_if($entry->status === FinancialEntryStatus::CANCELLED, 422, 'Lançamento cancelado não recebe baixa.');
-        abort_if($entry->status === FinancialEntryStatus::PAID, 422, 'Lançamento já está totalmente pago.');
+        return DB::transaction(function () use ($entry, $user, $data): FinancialEntry {
+            $entry = FinancialEntry::query()->lockForUpdate()->findOrFail($entry->id);
+            abort_if($entry->status === FinancialEntryStatus::CANCELLED, 422, 'Lançamento cancelado não recebe baixa.');
+            abort_if($entry->status === FinancialEntryStatus::PAID, 422, 'Lançamento já está totalmente pago.');
 
-        $settlement = $this->settlementCalculator->calculate($entry, $data, $this->resolveAccountId($user, $data['account_id'] ?? $entry->account_id));
-
-        return DB::transaction(function () use ($entry, $user, $settlement): FinancialEntry {
+            $settlement = $this->settlementCalculator->calculate($entry, $data, $this->resolveAccountId($user, $data['account_id'] ?? $entry->account_id));
             $entry->update($settlement);
-            $this->cashMirror->mirrorExpense($entry->fresh(), $user, (float) $settlement['paid_amount'], $settlement['paid_at']);
+            $this->cashMirror->mirrorExpense($entry->fresh(), $user, Money::of($data['paid_amount'])->toFloat(), $settlement['paid_at']);
 
             return $entry->fresh(self::RELATIONS);
         });

@@ -8,6 +8,7 @@ use App\Http\Controllers\Concerns\PaginatesResults;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Professional\StoreClientPetRequest;
 use App\Http\Requests\Professional\StoreProfessionalClientRequest;
+use App\Http\Resources\ClientListResource;
 use App\Http\Resources\PetResource;
 use App\Http\Resources\UserResource;
 use App\Models\Breed;
@@ -22,9 +23,9 @@ use App\Services\Professional\ClientPortalStatusService;
 use App\Services\Professional\ClientProvisioningService;
 use App\Services\Professional\NewPatientVetAccessGrantor;
 use App\Services\Professional\ProfessionalClientsQuery;
+use App\Support\BusinessClock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -66,13 +67,20 @@ class ProfessionalClientController extends Controller
     {
         $professionalId = $request->user()->id;
 
-        $query = $this->clientsQuery->query($professionalId)->with('pets');
+        $query = $this->clientsQuery->query($professionalId)
+            ->with(['pets', 'media' => fn ($media) => $media->where('collection_name', 'avatar')])
+            ->withCount(['appointmentsAsClient' => fn ($q) => $q->where('professional_id', $professionalId)]);
+        $status = $request->boolean('active_only') ? 'active' : $request->query('status');
 
-        if ($request->boolean('active_only')) {
+        if ($status === 'active') {
             $query->whereNull('deactivated_at');
         }
 
-        // Busca por nome OU CPF, para o profissional achar o tutor no agendamento sem
+        if ($status === 'inactive') {
+            $query->whereNotNull('deactivated_at');
+        }
+
+        // Busca por nome, e-mail OU CPF, para o profissional achar o tutor no agendamento sem
         // precisar rolar a lista inteira.
         //
         // ESCOPO DELIBERADO: filtra DENTRO de `clientsQuery($professionalId)`, ou seja, só
@@ -84,7 +92,8 @@ class ProfessionalClientController extends Controller
             $digits = preg_replace('/\D/', '', (string) $term);
 
             $query->where(function ($scoped) use ($term, $digits) {
-                $scoped->where('name', 'ILIKE', '%'.$term.'%');
+                $scoped->where('name', 'ILIKE', '%'.$term.'%')
+                    ->orWhere('email', 'ILIKE', '%'.$term.'%');
 
                 // Só compara CPF quando o termo tem dígito suficiente para ser um CPF
                 // parcial — senão "Ana" viraria busca de CPF e traria ruído.
@@ -94,12 +103,32 @@ class ProfessionalClientController extends Controller
             });
         }
 
+        $summary = $request->boolean('with_summary') ? $this->summary($professionalId) : null;
+        // Sem busca nem situação, o total da lista é o da carteira: não conta duas vezes.
+        $knownTotal = filled($term) || filled($status) ? null : ($summary['total'] ?? null);
+
         $clients = $query
             ->orderBy('name')
-            ->paginate($this->resolvePerPage($request, self::DEFAULT_PER_PAGE))
-            ->through(fn (User $client) => $client->setAttribute('is_active', ! $client->isDeactivated()));
+            // Desempate: homônimos poderiam repetir ou sumir entre as páginas.
+            ->orderBy('id')
+            ->paginate($this->resolvePerPage($request, self::DEFAULT_PER_PAGE), total: $knownTotal);
 
-        return JsonResource::collection($clients);
+        return ClientListResource::collection($clients)->additional($summary === null ? [] : ['summary' => $summary]);
+    }
+
+    /**
+     * Totais da carteira inteira: a tela é paginada e não tem como contar o que não recebeu.
+     *
+     * @return array{total: int, active: int, new_this_month: int}
+     */
+    private function summary(int $professionalId): array
+    {
+        $totals = $this->clientsQuery->query($professionalId)->toBase()
+            ->selectRaw('count(*) as total, count(*) filter (where deactivated_at is null) as active')
+            ->selectRaw('count(*) filter (where created_at >= ?) as new_this_month', [BusinessClock::now()->startOfMonth()->utc()])
+            ->first();
+
+        return ['total' => (int) $totals->total, 'active' => (int) $totals->active, 'new_this_month' => (int) $totals->new_this_month];
     }
 
     /**

@@ -46,7 +46,7 @@ final class OrganizationTeamService
             ->where('organization_id', $organization->id)
             ->where('is_active', true)
             ->whereIn('role', OrganizationRole::bookableRoles())
-            ->with(['user', 'user.professional.services', 'serviceAreas'])
+            ->with(['user', 'user.media', 'user.professional.services', 'serviceAreas'])
             ->get()
             ->filter(fn (OrganizationMember $member): bool => $member->canServeArea($service?->service_area_id))
             ->map(fn (OrganizationMember $member): ?User => $member->user)

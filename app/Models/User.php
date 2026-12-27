@@ -127,6 +127,10 @@ class User extends Authenticatable implements HasMedia
         'foreign_document',
     ];
 
+    public const MEDIA_COVER = 'profile_cover';
+
+    public const MEDIA_GALLERY = 'profile_gallery';
+
     /**
      * The attributes that should be hidden for serialization.
      *
@@ -412,7 +416,26 @@ class User extends Authenticatable implements HasMedia
             ->singleFile()
             ->acceptsMimeTypes(['image/jpeg', 'image/png', 'image/webp']);
 
+        // Página pública do profissional: uma capa e a galeria (ordem por `order_column`,
+        // legenda em `custom_properties.caption`). Ver `ProfileShowcaseService`.
+        $this->addMediaCollection(self::MEDIA_COVER)
+            ->singleFile()
+            ->acceptsMimeTypes(['image/jpeg']);
+
+        $this->addMediaCollection(self::MEDIA_GALLERY)
+            ->acceptsMimeTypes(['image/jpeg']);
+
         $this->addMediaCollection('documents');
+    }
+
+    /**
+     * Foto de perfil para card de busca, página pública e equipe. Quem lista vários usuários
+     * precisa de `with('media')`; fora de `$appends` de propósito, para não custar uma query
+     * em todo `toArray()` de usuário.
+     */
+    public function getAvatarUrlAttribute(): ?string
+    {
+        return $this->getFirstMediaUrl('avatar') ?: null;
     }
 
     // ------------------------------------------------------------------

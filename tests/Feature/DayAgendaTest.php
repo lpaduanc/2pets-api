@@ -56,6 +56,30 @@ class DayAgendaTest extends TestCase
         $this->assertCount(0, $ownerResource['appointments']);
     }
 
+    /** A ficha completa do tutor em cada horário passava de meio megabyte na visão de semana. */
+    public function test_appointment_only_identifies_client_and_pet(): void
+    {
+        $organization = Organization::factory()->create();
+        $owner = User::factory()->professional()->create();
+        OrganizationMember::factory()->owner()->for($organization, 'organization')->create(['user_id' => $owner->id]);
+        $client = User::factory()->tutor()->create();
+        $pet = Pet::factory()->create(['user_id' => $client->id]);
+        $this->createAppointment($owner, $organization, $client, $pet);
+        Sanctum::actingAs($owner);
+
+        $date = now()->toDateString();
+        $appointments = [
+            $this->getJson("/api/professional/agenda/day?date={$date}")->assertOk()->json('resources.0.appointments.0'),
+            $this->getJson("/api/professional/agenda/list?from={$date}&to={$date}")->assertOk()->json('data.0'),
+            $this->getJson("/api/professional/agenda/queue?date={$date}")->assertOk()->json('next.0'),
+        ];
+
+        foreach ($appointments as $appointment) {
+            $this->assertSame(['id' => $client->id, 'name' => $client->name], $appointment['client']);
+            $this->assertSame(['id', 'name', 'species'], array_keys($appointment['pet']));
+        }
+    }
+
     public function test_freelancer_without_organization_sees_only_their_own_resource(): void
     {
         $freelancer = User::factory()->professional()->create();

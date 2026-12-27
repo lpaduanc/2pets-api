@@ -3,13 +3,18 @@
 namespace App\Http\Controllers\Api\Professional;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Agenda\AgendaListRequest;
 use App\Http\Requests\Agenda\AgendaQueueRequest;
 use App\Http\Requests\Agenda\DayAgendaRequest;
-use App\Http\Resources\AppointmentResource;
+use App\Http\Resources\AgendaAppointmentResource;
+use App\Services\Booking\Agenda\AgendaFilterOptions;
+use App\Services\Booking\Agenda\AgendaListQuery;
 use App\Services\Booking\AppointmentQueueService;
 use App\Services\Booking\DayAgendaService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * Leituras agregadas de agenda — item 21 do backlog gap-simplesvet
@@ -23,7 +28,19 @@ class AgendaController extends Controller
         private readonly AppointmentQueueService $queueService,
     ) {}
 
-    /** GET professional/agenda/day?date=&location_id=&area_id= */
+    /** GET professional/agenda/filters */
+    public function filters(Request $request, AgendaFilterOptions $options): JsonResponse
+    {
+        return response()->json($options->for($request->user()));
+    }
+
+    /** GET professional/agenda/list — paginada */
+    public function list(AgendaListRequest $request, AgendaListQuery $query): AnonymousResourceCollection
+    {
+        return AgendaAppointmentResource::collection($query->paginate($request->user(), $request->validated()));
+    }
+
+    /** GET professional/agenda/day?date=&days=&location_id=&area_id= */
     public function day(DayAgendaRequest $request): JsonResponse
     {
         $date = Carbon::createFromFormat('Y-m-d', $request->validated('date'));
@@ -33,6 +50,7 @@ class AgendaController extends Controller
             $date,
             $request->locationId(),
             $request->areaId(),
+            $request->days(),
         );
 
         return response()->json([
@@ -42,7 +60,7 @@ class AgendaController extends Controller
                 'name' => $resource['name'],
                 'role' => $resource['role'],
                 'role_label' => $resource['role_label'],
-                'appointments' => AppointmentResource::collection($resource['appointments'])->resolve($request),
+                'appointments' => AgendaAppointmentResource::collection($resource['appointments'])->resolve($request),
             ]),
         ]);
     }
@@ -56,8 +74,8 @@ class AgendaController extends Controller
 
         return response()->json([
             'date' => $date->toDateString(),
-            'next' => AppointmentResource::collection($queue['next'])->resolve($request),
-            'attended' => AppointmentResource::collection($queue['attended'])->resolve($request),
+            'next' => AgendaAppointmentResource::collection($queue['next'])->resolve($request),
+            'attended' => AgendaAppointmentResource::collection($queue['attended'])->resolve($request),
         ]);
     }
 }

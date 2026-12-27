@@ -97,8 +97,8 @@ class DashboardAggregationsTest extends TestCase
             'status' => 'scheduled',
         ]);
 
-        // Same day but cancelled — excluded from todayAppointments, still counts for
-        // total/new clients (those never filtered by status, before or after the rewrite).
+        // Same day but cancelled — excluded from todayAppointments, still counts
+        // for total clients (never filtered by status).
         Appointment::create([
             'professional_id' => $profId,
             'client_id' => $clientA->id,
@@ -127,7 +127,8 @@ class DashboardAggregationsTest extends TestCase
         $this->assertSame(1, $stats['todayAppointments']);
         $this->assertSame(1, $stats['pendingConfirmations']);
         $this->assertSame(2, $stats['totalClients']);
-        $this->assertSame(2, $stats['newClients']);
+        // A cliente B só vem amanhã: novo é quem já teve a primeira visita no mês.
+        $this->assertSame(1, $stats['newClients']);
         $this->assertEquals(100.0, $stats['monthlyRevenue']);
         $this->assertSame(1, $stats['pendingInvoices']);
         $this->assertSame(-50, $stats['revenueTrend']);

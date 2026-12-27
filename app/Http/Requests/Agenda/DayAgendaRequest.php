@@ -24,9 +24,16 @@ class DayAgendaRequest extends FormRequest
     {
         return [
             'date' => ['required', 'date_format:Y-m-d'],
+            // Semana = 7 dias a partir de `date`; sem o campo, um dia só, como sempre.
+            'days' => ['nullable', 'integer', 'min:1', 'max:7'],
             'location_id' => ['nullable', 'integer', 'exists:locations,id'],
             'area_id' => ['nullable', 'integer', 'exists:service_areas,id'],
         ];
+    }
+
+    public function days(): int
+    {
+        return (int) ($this->validated('days') ?? 1);
     }
 
     public function locationId(): ?int

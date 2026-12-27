@@ -166,7 +166,7 @@ class SendAppointmentNotification implements ShouldQueue
 
     private function formattedDate(Appointment $appointment): string
     {
-        return $appointment->appointment_date->format('d/m/Y H:i');
+        return $appointment->startsAt()->format('d/m/Y H:i');
     }
 
     private function safelyNotify(callable $notify, string $eventName): void

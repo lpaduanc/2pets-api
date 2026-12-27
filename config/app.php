@@ -69,6 +69,9 @@ return [
 
     'frontend_tutor_url' => env('FRONTEND_TUTOR_URL', 'http://localhost:9200'),
 
+    // Base do link `/p/{id}` (compartilhar e QR code). Separada para poder ser um domínio curto.
+    'share_url' => env('SHARE_URL', env('APP_URL', 'http://localhost')),
+
     'frontend_pro_url' => env('FRONTEND_PRO_URL', 'http://localhost:9300'),
 
     // 2pets Admin (backoffice da equipe) — destino do "Voltar ao admin" da impersonação.

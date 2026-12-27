@@ -165,7 +165,7 @@ final class ProfessionalSearchService
 
         $query = User::query()
             ->whereIn('users.id', $ids)
-            ->with(['professional', 'professional.services']);
+            ->with(['professional', 'professional.services', 'media']);
 
         $this->applyDistanceSelect($query, $filters);
         // Os ids vieram de uma célula da grade de cache (coordenada arredondada, até ~11 km):
@@ -245,7 +245,7 @@ final class ProfessionalSearchService
     {
         $query = User::query()
             ->visibleProfessional()
-            ->with(['professional', 'professional.services']);
+            ->with(['professional', 'professional.services', 'media']);
 
         $this->applyDistanceSelect($query, $filters, $baseProjection);
         TeamSizeQuery::applyTo($query);

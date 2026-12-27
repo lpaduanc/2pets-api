@@ -5,6 +5,7 @@ namespace App\Services\Booking;
 use App\Enums\AppointmentStatus;
 use App\Exceptions\Appointment\AppointmentNotCheckInableException;
 use App\Models\Appointment;
+use App\Support\BusinessClock;
 
 /**
  * Check-in de recepção (item 21 do backlog gap-simplesvet, "fila do dia") — marca
@@ -33,7 +34,8 @@ final class AppointmentCheckInService
 
     private function guardSameDay(Appointment $appointment): void
     {
-        if (! $appointment->appointment_date->isToday()) {
+        // Dia de Brasília: `isToday()` vira à meia-noite UTC e recusava todo check-in depois das 21h.
+        if ($appointment->appointment_date->toDateString() !== BusinessClock::todayString()) {
             throw AppointmentNotCheckInableException::wrongDay();
         }
     }

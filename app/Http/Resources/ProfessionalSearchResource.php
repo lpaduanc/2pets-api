@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Support\BusinessClock;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -10,7 +11,7 @@ class ProfessionalSearchResource extends JsonResource
     public function toArray(Request $request): array
     {
         $professional = $this->professional;
-        $minPrice = $professional?->services?->where('active', true)->min('price');
+        $minPrice = $professional?->services?->where('active', true)->whereNull('system_key')->min('price');
 
         return [
             'id' => $this->id,
@@ -72,7 +73,7 @@ class ProfessionalSearchResource extends JsonResource
                 'average_rating' => (float) ($professional?->average_rating ?? 0),
                 'total_reviews' => (int) ($professional?->total_reviews ?? 0),
             ],
-            'services' => $professional?->services?->where('active', true)->map(fn ($service) => [
+            'services' => $professional?->services?->where('active', true)->whereNull('system_key')->map(fn ($service) => [
                 'id' => $service->id,
                 'name' => $service->name,
                 'category' => $service->category,
@@ -104,7 +105,8 @@ class ProfessionalSearchResource extends JsonResource
             return false;
         }
 
-        $now = now();
+        // Horário de funcionamento é hora local; a aplicação roda em UTC.
+        $now = BusinessClock::now();
         $dayMap = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
         $today = $dayMap[$now->dayOfWeek] ?? '';
 
@@ -112,8 +114,11 @@ class ProfessionalSearchResource extends JsonResource
             return false;
         }
 
+        // As colunas `time` chegam como `H:i:s`: comparar com `H:i` deixava o minuto de
+        // abertura de fora (`09:00` < `09:00:00` como texto).
         $currentTime = $now->format('H:i');
 
-        return $currentTime >= $professional->opening_hours && $currentTime <= $professional->closing_hours;
+        return $currentTime >= substr((string) $professional->opening_hours, 0, 5)
+            && $currentTime <= substr((string) $professional->closing_hours, 0, 5);
     }
 }

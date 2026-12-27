@@ -46,7 +46,7 @@ final class AppointmentSeriesService
      * @param  array<string, mixed>  $recurrence
      * @param  list<array<string, mixed>>  $resolutions
      */
-    public function create(User $professional, array $data, array $recurrence, array $resolutions): Appointment
+    public function create(User $professional, array $data, array $recurrence, array $resolutions, ?User $createdBy = null): Appointment
     {
         $series = new AppointmentSeries($this->mold($data) + [
             'organization_id' => $data['organization_id'] ?? null,
@@ -60,7 +60,7 @@ final class AppointmentSeriesService
             'start_date' => CarbonImmutable::parse($data['appointment_date'])->toDateString(),
             'start_time' => $data['appointment_time'],
             'services' => $data['services'] ?? null,
-            'created_by' => $professional->id,
+            'created_by' => ($createdBy ?? $professional)->id,
         ]);
 
         return DB::transaction(function () use ($series, $resolutions): Appointment {

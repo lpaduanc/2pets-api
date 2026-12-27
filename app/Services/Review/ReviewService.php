@@ -66,6 +66,10 @@ final class ReviewService
             throw new \Exception('Only the reviewed professional can respond');
         }
 
+        if (! $review->is_visible) {
+            throw new \Exception('Only published reviews can be answered');
+        }
+
         if ($review->hasResponse()) {
             throw new \Exception('Review already has a response');
         }
@@ -134,7 +138,8 @@ final class ReviewService
     {
         return Review::where('professional_id', $professionalId)
             ->where('is_visible', true)
-            ->with(['client', 'response', 'photos'])
+            // Só id e nome: o autor inteiro levava e-mail, telefone e CPF a qualquer logado.
+            ->with(['client:id,name', 'response', 'photos'])
             ->orderBy('is_verified', 'desc')
             ->orderBy('created_at', 'desc')
             ->paginate($perPage);
@@ -145,12 +150,29 @@ final class ReviewService
         int $professionalId,
         ?int $appointmentId
     ): void {
+        if ($clientId === $professionalId) {
+            throw new \Exception('Professionals cannot review themselves');
+        }
+
+        // Sem isto, o id do atendimento de outra pessoa rendia o selo "Atendimento confirmado".
+        if ($appointmentId && ! $this->isOwnAppointment($appointmentId, $clientId, $professionalId)) {
+            throw new \Exception('Appointment does not belong to this client and professional');
+        }
+
         if ($appointmentId) {
             $existingReview = Review::where('appointment_id', $appointmentId)->first();
             if ($existingReview) {
                 throw new \Exception('This appointment has already been reviewed');
             }
         }
+    }
+
+    private function isOwnAppointment(int $appointmentId, int $clientId, int $professionalId): bool
+    {
+        return Appointment::whereKey($appointmentId)
+            ->where('client_id', $clientId)
+            ->where('professional_id', $professionalId)
+            ->exists();
     }
 
     private function isAppointmentCompleted(?int $appointmentId): bool

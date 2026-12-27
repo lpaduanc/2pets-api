@@ -79,8 +79,8 @@ class AvailabilityServiceSlotsTest extends TestCase
 
         BlockedTime::create([
             'professional_id' => $this->professional->id,
-            'start_datetime' => $nextMonday->copy()->setTime(8, 0),
-            'end_datetime' => $nextMonday->copy()->setTime(9, 0),
+            'start_datetime' => \App\Support\BusinessClock::instantOf($nextMonday->copy()->setTime(8, 0)),
+            'end_datetime' => \App\Support\BusinessClock::instantOf($nextMonday->copy()->setTime(9, 0)),
             'reason' => 'Compromisso',
         ]);
 

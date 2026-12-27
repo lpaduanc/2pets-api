@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Enums\AppointmentStatus;
 use App\Enums\DepositStatus;
 use App\Models\Invoice;
+use App\Services\Booking\Agenda\AgendaServiceLabels;
 use App\Support\Appointment\RebookingTarget;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -15,6 +16,7 @@ class AppointmentResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'professional_id' => $this->professional_id,
 
             // Core fields — appointment_date holds only the calendar date (time is always 00:00:00);
             // the real time of day lives in the separate `appointment_time` column (see BookingService::createBooking)
@@ -76,6 +78,11 @@ class AppointmentResource extends JsonResource
 
             // Serviço agendado pelo tutor (`service_id`) — `null` se o serviço foi excluído.
             'service_name' => $this->whenLoaded('service', fn (): ?string => $this->service?->name),
+            // Nome(s) do serviço para a agenda (tipo de atendimento quando não há serviço).
+            'service_labels' => $this->when(
+                $this->relationLoaded('service') && $this->relationLoaded('services'),
+                fn (): array => AgendaServiceLabels::for($this->resource),
+            ),
             // "Agendar de novo" (app do tutor): só sai quando as rotas do tutor carregam
             // `service` e `organization.owner`.
             'rebooking' => $this->when(

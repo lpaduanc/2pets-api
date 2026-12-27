@@ -261,8 +261,17 @@ class AppServiceProvider extends ServiceProvider
      */
     private function registerRateLimiters(): void
     {
+        // Uso normal do app, por PESSOA (não pelo total de usuários): abrir a agenda gasta 7 pedidos e
+        // uma recepção rápida passava dos 60/min antigos. Segura robô e laço infinito na tela.
+        RateLimiter::for('authenticated', fn (Request $request): Limit => Limit::perMinute(600)->by($request->user()?->id ?: $request->ip()));
+        // Dentro do grupo acima, o que custa dinheiro (IA), alcança terceiros (convite, mensagem) ou
+        // permite adivinhar/raspar (cupom, busca de pessoas) mantém os 60/min de antes.
+        RateLimiter::for('sensitive', fn (Request $request): Limit => Limit::perMinute(60)->by($request->user()?->id ?: $request->ip()));
         RateLimiter::for('purchase-quote-read', fn (Request $request): Limit => Limit::perMinute(30)->by($request->ip()));
         RateLimiter::for('purchase-quote-write', fn (Request $request): Limit => Limit::perMinute(10)->by($request->ip()));
+        // Página pública do profissional: 2 chamadas por visita. Folgado porque clínica e operadora
+        // de celular põem muita gente no mesmo IP, e o bloqueio aqui esconde o profissional.
+        RateLimiter::for('public-profile', fn (Request $request): Limit => Limit::perMinute(240)->by($request->ip()));
         RateLimiter::for('public-search', fn (Request $request): Limit => Limit::perMinute(60)->by($request->ip()));
         RateLimiter::for('reverse-geocode', fn (Request $request): Limit => Limit::perMinute(30)->by($request->ip()));
         RateLimiter::for('address-search', fn (Request $request): Limit => Limit::perMinute(60)->by($request->ip()));

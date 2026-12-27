@@ -20,6 +20,7 @@ class Professional extends Model implements HasDepositSettings
         'user_id',
         'professional_type',
         'business_name',
+        'whatsapp_number',
         'cnpj',
         'specialties',
         // Fase 7 do fluxo de agendamento — especialidades da EQUIPE (membros bookáveis e
