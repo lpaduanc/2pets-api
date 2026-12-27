@@ -8,6 +8,7 @@ use App\Models\Appointment;
 use App\Models\Availability;
 use App\Models\BlockedTime;
 use App\Models\User;
+use App\Support\BusinessClock;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -131,7 +132,9 @@ final class AvailabilityService
         $existingAppointments = $this->getExistingAppointments($professionalId, $date);
         $blockedTimes = $this->getBlockedTimes($professionalId, $date, $context);
 
-        return $slots->map(function (TimeSlot $slot) use ($existingAppointments, $blockedTimes, $serviceDuration) {
+        $now = BusinessClock::wallNow();
+
+        return $slots->filter(fn (TimeSlot $slot): bool => $slot->startTime->greaterThan($now))->map(function (TimeSlot $slot) use ($existingAppointments, $blockedTimes, $serviceDuration) {
             $slotEnd = $slot->startTime->copy()->addMinutes($serviceDuration);
 
             $isBlocked = $this->isTimeBlocked($slot->startTime, $slotEnd, $blockedTimes);
@@ -175,8 +178,8 @@ final class AvailabilityService
     {
         $startOfDay = $date->copy()->startOfDay();
 
-        return BlockedTime::where('start_datetime', '<', $startOfDay->copy()->addDay())
-            ->where('end_datetime', '>=', $startOfDay)
+        return BlockedTime::where('start_datetime', '<', BusinessClock::instantOf($startOfDay->copy()->addDay()))
+            ->where('end_datetime', '>=', BusinessClock::instantOf($startOfDay))
             ->where(fn (Builder $query) => $this->scopeToProfessionalOrBroadBlock($query, $professionalId, $context))
             ->get();
     }
@@ -220,15 +223,18 @@ final class AvailabilityService
 
     private function isTimeBlocked(Carbon $start, Carbon $end, Collection $blockedTimes): bool
     {
-        return $blockedTimes->contains(function (BlockedTime $blocked) use ($start, $end) {
-            return $start->lessThan($blocked->end_datetime) && $end->greaterThan($blocked->start_datetime);
+        $startInstant = BusinessClock::instantOf($start);
+        $endInstant = BusinessClock::instantOf($end);
+
+        return $blockedTimes->contains(function (BlockedTime $blocked) use ($startInstant, $endInstant) {
+            return $startInstant->lessThan($blocked->end_datetime) && $endInstant->greaterThan($blocked->start_datetime);
         });
     }
 
     private function hasOverlappingAppointment(Carbon $start, Carbon $end, Collection $appointments): bool
     {
         return $appointments->contains(function (Appointment $appointment) use ($start, $end) {
-            $appointmentStart = Carbon::parse($appointment->appointment_date);
+            $appointmentStart = $appointment->startsAt();
             $appointmentEnd = $appointmentStart->copy()->addMinutes($appointment->duration ?? 30);
 
             return $start->lessThan($appointmentEnd) && $end->greaterThan($appointmentStart);

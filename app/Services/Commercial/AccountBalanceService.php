@@ -2,9 +2,13 @@
 
 namespace App\Services\Commercial;
 
-use App\Models\CashRegisterMovement;
+use App\Enums\CashMovementType;
+use App\Enums\FinancialNature;
 use App\Models\FinancialAccount;
+use App\Models\PaymentMethod;
+use App\Support\Money\Money;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * Saldo de conta — contrato docs/gap-simplesvet/04-contas-bancarias-conciliacao-cartoes.md.
@@ -13,40 +17,20 @@ use Illuminate\Support\Carbon;
  * Uma coluna `balance` mutável desanda no primeiro movimento que falhar no meio de uma
  * transação e nunca mais bate com o extrato — ver a nota da migration.
  *
- * Fonte dos movimentos hoje: `cash_register_movements`, que é o único livro-razão financeiro
- * implementado. Quando o doc 02 (`financial_entries`) entrar, a soma ganha a segunda perna
- * AQUI, num único lugar, e nenhuma tela precisa mudar.
+ * O que conta como movimento (caixa, lançamentos pagos, transferências) e como o mesmo dinheiro
+ * não entra duas vezes está em `AccountLedgerQuery` — a única fonte do saldo e do extrato.
  *
  * `sale_receipts` NÃO é somada de propósito: todo recebimento que entra em caixa já vira um
  * `cash_register_movements` de tipo `sale_receipt` (`SaleService::mirrorReceiptInCashRegister`).
- * Somar as duas contaria o mesmo dinheiro duas vezes.
  */
 final class AccountBalanceService
 {
-    /**
-     * Saldo da conta na data informada (inclusive). Sem data, saldo de agora.
-     *
-     * `opening_balance_date` funciona como corte: movimento anterior à data do saldo inicial
-     * fica de fora, porque o saldo inicial JÁ o contém. Sem esse cuidado, importar um histórico
-     * numa conta que já tinha saldo inicial dobraria o passado.
-     */
+    public function __construct(private readonly AccountLedgerQuery $ledger) {}
+
+    /** Saldo da conta na data informada (inclusive). Sem data, saldo de agora. */
     public function balance(FinancialAccount $account, ?\DateTimeInterface $at = null): float
     {
-        $cutoff = $at === null ? Carbon::now() : Carbon::instance($at)->endOfDay();
-
-        $query = CashRegisterMovement::query()
-            ->where('account_id', $account->id)
-            ->where('occurred_at', '<=', $cutoff);
-
-        if ($account->opening_balance_date !== null) {
-            $query->where('occurred_at', '>=', $account->opening_balance_date->startOfDay());
-        }
-
-        $net = $query->with('paymentMethod')
-            ->get()
-            ->sum(fn (CashRegisterMovement $movement): float => $movement->signedAmount());
-
-        return round((float) $account->opening_balance + $net, 2);
+        return $this->balancesFor([$account], $at)[$account->id];
     }
 
     /**
@@ -61,21 +45,15 @@ final class AccountBalanceService
         $accounts = collect($accounts);
         $cutoff = $at === null ? Carbon::now() : Carbon::instance($at)->endOfDay();
 
-        $movements = CashRegisterMovement::query()
-            ->whereIn('account_id', $accounts->pluck('id'))
-            ->where('occurred_at', '<=', $cutoff)
-            ->with('paymentMethod')
-            ->get()
-            ->groupBy('account_id');
+        $totals = $this->ledger->lines($accounts->pluck('id')->all(), $cutoff)
+            ->groupBy('ledger.account_id')
+            ->select('ledger.account_id')
+            ->selectRaw('SUM(ledger.amount) AS total')
+            ->pluck('total', 'account_id');
 
-        return $accounts->mapWithKeys(function (FinancialAccount $account) use ($movements): array {
-            $net = ($movements[$account->id] ?? collect())
-                ->filter(fn (CashRegisterMovement $movement): bool => $account->opening_balance_date === null
-                    || $movement->occurred_at >= $account->opening_balance_date->startOfDay())
-                ->sum(fn (CashRegisterMovement $movement): float => $movement->signedAmount());
-
-            return [$account->id => round((float) $account->opening_balance + $net, 2)];
-        })->all();
+        return $accounts->mapWithKeys(fn (FinancialAccount $account): array => [
+            $account->id => Money::of($account->opening_balance)->plus($totals[$account->id] ?? 0)->toFloat(),
+        ])->all();
     }
 
     /**
@@ -87,29 +65,48 @@ final class AccountBalanceService
      */
     public function statement(FinancialAccount $account, \DateTimeInterface $from, \DateTimeInterface $to): array
     {
-        $running = $this->balance($account, Carbon::instance($from)->subDay());
+        $running = Money::of($this->balance($account, Carbon::instance($from)->subDay()));
+        $lines = $this->ledger->lines([$account->id], Carbon::instance($to)->endOfDay())
+            ->where('ledger.occurred_at', '>=', Carbon::instance($from)->startOfDay())
+            ->orderBy('ledger.occurred_at')
+            ->orderBy('ledger.source')
+            ->orderBy('ledger.source_id')
+            ->get();
+        $methods = $this->methodNames($lines);
 
-        return CashRegisterMovement::query()
-            ->where('account_id', $account->id)
-            ->whereBetween('occurred_at', [Carbon::instance($from)->startOfDay(), Carbon::instance($to)->endOfDay()])
-            ->with('paymentMethod')
-            ->orderBy('occurred_at')
-            ->orderBy('id')
-            ->get()
-            ->map(function (CashRegisterMovement $movement) use (&$running): array {
-                $running = round($running + $movement->signedAmount(), 2);
+        return $lines->map(function (object $line) use (&$running, $methods): array {
+            $running = $running->plus($line->amount);
 
-                return [
-                    'id' => $movement->id,
-                    'occurred_at' => $movement->occurred_at->toIso8601String(),
-                    'type' => $movement->type->value,
-                    'type_label' => $movement->type->label(),
-                    'description' => $movement->description,
-                    'payment_method' => $movement->paymentMethod?->name,
-                    'amount' => $movement->signedAmount(),
-                    'balance_after' => $running,
-                ];
-            })
-            ->all();
+            return [
+                // Ids de livros diferentes se repetem; o prefixo mantém a linha única na lista.
+                'id' => $line->source === 'movement' ? (int) $line->source_id : "{$line->source}-{$line->source_id}",
+                'occurred_at' => Carbon::parse($line->occurred_at)->toIso8601String(),
+                'type' => $line->type,
+                'type_label' => $this->label($line),
+                'description' => $line->description === '' ? $this->label($line) : $line->description,
+                'payment_method' => $methods[$line->payment_method_id] ?? null,
+                'amount' => Money::of($line->amount)->toFloat(),
+                'balance_after' => $running->toFloat(),
+            ];
+        })->all();
+    }
+
+    /**
+     * @param  Collection<int, object>  $lines
+     * @return Collection<int, string>
+     */
+    private function methodNames(Collection $lines): Collection
+    {
+        return PaymentMethod::query()->whereIn('id', $lines->pluck('payment_method_id')->filter()->unique())->pluck('name', 'id');
+    }
+
+    private function label(object $line): string
+    {
+        return match ($line->source) {
+            'entry' => FinancialNature::from($line->type) === FinancialNature::EXPENSE ? 'Despesa paga' : 'Receita recebida',
+            'transfer_out' => 'Transferência enviada',
+            'transfer_in' => 'Transferência recebida',
+            default => CashMovementType::from($line->type)->label(),
+        };
     }
 }

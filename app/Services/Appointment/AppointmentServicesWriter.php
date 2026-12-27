@@ -38,9 +38,21 @@ final class AppointmentServicesWriter
         )), 2);
     }
 
+    /** Do próprio profissional ou do catálogo da clínica dele (quem gere a agenda usa o da clínica). */
+    private function offeredService(Appointment $appointment, int $serviceId): Service
+    {
+        $organizationId = $appointment->professional?->activeOrganizationId();
+
+        return Service::query()
+            ->where(fn ($query) => $query
+                ->where('professional_id', $appointment->professional_id)
+                ->when($organizationId, fn ($q) => $q->orWhere('organization_id', $organizationId)))
+            ->findOrFail($serviceId);
+    }
+
     private function createLine(Appointment $appointment, array $line): float
     {
-        $service = Service::where('professional_id', $appointment->professional_id)->findOrFail($line['service_id']);
+        $service = $this->offeredService($appointment, (int) $line['service_id']);
         $quantity = (float) ($line['quantity'] ?? 1);
         $unitPrice = (float) ($line['unit_price'] ?? $service->price);
 

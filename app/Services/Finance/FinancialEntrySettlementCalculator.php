@@ -27,10 +27,13 @@ final class FinancialEntrySettlementCalculator
         $fine = Money::of($data['fine'] ?? $entry->fine);
         $interest = Money::of($data['interest'] ?? $entry->interest);
         $netAmount = Money::of($entry->amount)->minus($discount)->plus($fine)->plus($interest);
-        $paidAmount = Money::of($data['paid_amount']);
+        $payment = Money::of($data['paid_amount']);
+        // Cada baixa é um PAGAMENTO e soma ao que já foi pago: gravar por cima apagava a baixa
+        // parcial anterior (40 + 60 de uma conta de 100 virava 60, e a conta nunca quitava).
+        $paidAmount = Money::of($entry->paid_amount ?? 0)->plus($payment);
 
-        abort_if(! $paidAmount->isPositive(), 422, 'O valor pago deve ser maior que zero.');
-        abort_if($paidAmount->minus($netAmount)->isGreaterThan(self::RECONCILIATION_TOLERANCE), 422, 'O valor pago não pode ser maior que o líquido do lançamento.');
+        abort_if(! $payment->isPositive(), 422, 'O valor pago deve ser maior que zero.');
+        abort_if($paidAmount->minus($netAmount)->isGreaterThan(self::RECONCILIATION_TOLERANCE), 422, 'O valor pago não pode ser maior que o que falta pagar do lançamento.');
 
         return [
             'account_id' => $resolvedAccountId,

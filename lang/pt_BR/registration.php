@@ -84,6 +84,16 @@ return [
         'languages_spoken' => 'Idiomas atendidos',
     ],
 
+    'pet_transport' => 'Leva e traz',
+
+    'training_methodology' => [
+        'positive_reinforcement' => 'Reforço positivo',
+        'clicker' => 'Clicker',
+        'traditional' => 'Adestramento tradicional',
+        'mixed' => 'Método misto',
+        'behavioral' => 'Adestramento comportamental',
+    ],
+
     'professional_service_item' => [
         'deworming' => 'Vermifugação',
         'microchip' => 'Microchipagem',

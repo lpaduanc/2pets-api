@@ -157,7 +157,9 @@ final class FinancialOverviewService
      */
     public function saleReceiptsTotal(array $professionalIds, \DateTimeInterface $from, \DateTimeInterface $to): float
     {
+        // Recebimento estornado não é dinheiro recebido (mesma regra de `receiptsQuery`).
         return round((float) SaleReceipt::query()
+            ->active()
             ->whereBetween('received_at', [$from, $to])
             ->whereHas('sale', fn (Builder $sale) => $sale
                 ->whereIn('professional_id', $professionalIds)

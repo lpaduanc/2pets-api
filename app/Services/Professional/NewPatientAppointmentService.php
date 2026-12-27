@@ -8,6 +8,7 @@ use App\Enums\BookingSource;
 use App\Models\Appointment;
 use App\Models\Pet;
 use App\Models\User;
+use App\Services\Appointment\AppointmentServicesWriter;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -33,6 +34,7 @@ final class NewPatientAppointmentService
         private readonly NewPatientPetResolver $petResolver,
         private readonly NewPatientVetAccessGrantor $accessGrantor,
         private readonly NewPatientNotificationService $notificationService,
+        private readonly AppointmentServicesWriter $servicesWriter,
     ) {}
 
     /** @param  array<string, mixed>  $data */
@@ -74,6 +76,11 @@ final class NewPatientAppointmentService
         $this->accessGrantor->grant($professional, $pet);
 
         $appointment = $this->createAppointment($professional, $tutorResolution->user, $pet, $data);
+
+        // O formulário já mandava os serviços; aqui eles se perdiam e o horário ficava sem serviço.
+        if (! empty($data['services'])) {
+            $appointment->update(['price' => $this->servicesWriter->sync($appointment, $data['services'])]);
+        }
 
         return [$tutorResolution, $pet, $appointment];
     }

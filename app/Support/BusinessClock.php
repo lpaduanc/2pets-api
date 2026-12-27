@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 
 /**
  * "Que dia é hoje" para regra de negócio — vencimento, validade, atraso, dias úteis, janelas de
@@ -38,5 +39,21 @@ final class BusinessClock
     public static function now(): CarbonImmutable
     {
         return CarbonImmutable::now(self::timezone());
+    }
+
+    /**
+     * A agenda grava "hora de parede": 14:00 de Brasília fica 14:00 no fuso da aplicação
+     * (`availabilities`, `appointments`). Este é o agora nesse mesmo formato; comparar com
+     * `now()` daria três horas de diferença.
+     */
+    public static function wallNow(): CarbonImmutable
+    {
+        return CarbonImmutable::parse(self::now()->format('Y-m-d H:i:s'), (string) config('app.timezone'));
+    }
+
+    /** Hora de parede → instante real, para comparar com colunas em UTC como `blocked_times`. */
+    public static function instantOf(CarbonInterface $wallClock): CarbonImmutable
+    {
+        return CarbonImmutable::parse($wallClock->format('Y-m-d H:i:s'), self::timezone())->utc();
     }
 }

@@ -10,6 +10,9 @@ use App\Models\Professional;
 use App\Models\Review;
 use App\Models\User;
 use App\Services\Finance\FinancialOverviewService;
+use App\Services\Insights\Business\BusinessClientsInsight;
+use App\Support\BusinessClock;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Orquestra `GET /professional/dashboard/stats`. Move para cá a regra de negócio que antes
@@ -27,6 +30,7 @@ final class ProfessionalDashboardStatsService
         private readonly ProfessionalOperationalAlertsService $operationalAlerts,
         private readonly ProfessionalDashboardActivityService $activity,
         private readonly FinancialOverviewService $financial,
+        private readonly BusinessClientsInsight $clients,
     ) {}
 
     /**
@@ -59,6 +63,10 @@ final class ProfessionalDashboardStatsService
      */
     private function buildStats(Professional $professional, ProfessionalDashboardScope $scope, array $appointmentCounters, array $invoiceCounters): array
     {
+        // Novo = primeira visita neste mês. Contar quem MARCOU no mês fazia de todo cliente
+        // antigo um cliente novo, e divergia do Business Insight.
+        $clients = $this->clients->collect($scope->professionalIds, BusinessClock::today());
+
         return [
             'todayAppointments' => $appointmentCounters['today_count'],
             'pendingConfirmations' => $appointmentCounters['pending_confirmations'],
@@ -66,8 +74,8 @@ final class ProfessionalDashboardStatsService
             'monthlyRevenue' => $invoiceCounters['monthly_revenue'],
             'revenueTrend' => $this->percentTrend($invoiceCounters['monthly_revenue'], $invoiceCounters['last_month_revenue']),
             'pendingInvoices' => $invoiceCounters['pending_invoices'],
-            'newClients' => $appointmentCounters['new_clients'],
-            'clientsTrend' => $this->percentTrend($appointmentCounters['new_clients'], $appointmentCounters['last_month_new_clients']),
+            'newClients' => $clients['new'],
+            'clientsTrend' => $clients['change_percent'],
             'totalClients' => $appointmentCounters['total_clients'],
             'rating' => (float) ($professional->average_rating ?? 0),
             'totalReviews' => $this->countVisibleReviews($scope->professionalIds),
@@ -76,27 +84,27 @@ final class ProfessionalDashboardStatsService
 
     /**
      * @param  list<int>  $professionalIds
-     * @return array{today_count: int, yesterday_count: int, pending_confirmations: int, total_clients: int, new_clients: int, last_month_new_clients: int}
+     * @return array{today_count: int, yesterday_count: int, pending_confirmations: int, total_clients: int}
      */
     private function fetchAppointmentCounters(array $professionalIds, DashboardDateWindow $window): array
     {
-        $row = Appointment::whereIn('professional_id', $professionalIds)->selectRaw(
-            "COUNT(*) FILTER (WHERE appointment_date >= ? AND appointment_date < ? AND status != 'cancelled') AS today_count,
-             COUNT(*) FILTER (WHERE appointment_date >= ? AND appointment_date < ? AND status != 'cancelled') AS yesterday_count,
-             COUNT(*) FILTER (WHERE status = 'pending') AS pending_confirmations,
-             COUNT(DISTINCT client_id) AS total_clients,
-             COUNT(DISTINCT client_id) FILTER (WHERE created_at >= ?) AS new_clients,
-             COUNT(DISTINCT client_id) FILTER (WHERE created_at >= ? AND created_at < ?) AS last_month_new_clients",
-            [$window->today, $window->tomorrow, $window->yesterday, $window->today, $window->thisMonth, $window->lastMonth, $window->lastMonthEnd]
-        )->first();
+        // Uma consulta por pergunta, cada uma no seu índice: contar tudo numa passada só relia o
+        // histórico inteiro da clínica a cada abertura do painel.
+        $appointments = Appointment::query()->whereIn('professional_id', $professionalIds);
+        $days = (clone $appointments)
+            ->where('appointment_date', '>=', $window->yesterday)
+            ->where('appointment_date', '<', $window->tomorrow)
+            ->where('status', '!=', 'cancelled')
+            ->selectRaw(
+                'COUNT(*) FILTER (WHERE appointment_date >= ?) AS today_count, COUNT(*) FILTER (WHERE appointment_date < ?) AS yesterday_count',
+                [$window->today, $window->today]
+            )->toBase()->first();
 
         return [
-            'today_count' => (int) $row->today_count,
-            'yesterday_count' => (int) $row->yesterday_count,
-            'pending_confirmations' => (int) $row->pending_confirmations,
-            'total_clients' => (int) $row->total_clients,
-            'new_clients' => (int) $row->new_clients,
-            'last_month_new_clients' => (int) $row->last_month_new_clients,
+            'today_count' => (int) $days->today_count,
+            'yesterday_count' => (int) $days->yesterday_count,
+            'pending_confirmations' => (clone $appointments)->where('status', 'pending')->count(),
+            'total_clients' => DB::query()->fromSub((clone $appointments)->distinct()->select('client_id')->toBase(), 'clients')->count(),
         ];
     }
 
@@ -106,12 +114,12 @@ final class ProfessionalDashboardStatsService
      */
     private function fetchInvoiceCounters(array $professionalIds, DashboardDateWindow $window): array
     {
-        $row = Invoice::whereIn('professional_id', $professionalIds)->selectRaw(
-            "COALESCE(SUM(total) FILTER (WHERE status = 'paid' AND created_at >= ?), 0) AS monthly_revenue,
-             COALESCE(SUM(total) FILTER (WHERE status = 'paid' AND created_at >= ? AND created_at < ?), 0) AS last_month_revenue,
-             COUNT(*) FILTER (WHERE status = 'pending') AS pending_invoices",
-            [$window->thisMonth, $window->lastMonth, $window->lastMonthEnd]
-        )->first();
+        $invoices = Invoice::query()->whereIn('professional_id', $professionalIds);
+        $row = (clone $invoices)->where('status', 'paid')->where('created_at', '>=', $window->lastMonth)->selectRaw(
+            'COALESCE(SUM(total) FILTER (WHERE created_at >= ?), 0) AS monthly_revenue,
+             COALESCE(SUM(total) FILTER (WHERE created_at < ?), 0) AS last_month_revenue',
+            [$window->thisMonth, $window->lastMonthEnd]
+        )->toBase()->first();
 
         // Receita é TUDO que entrou, não só a fatura do atendimento: o recebido nas vendas do
         // PDV (produto ou serviço) soma aqui, pelo mesmo recorte de pessoas (doc gap-simplesvet/01).
@@ -125,7 +133,7 @@ final class ProfessionalDashboardStatsService
         return [
             'monthly_revenue' => round((float) $row->monthly_revenue + $saleRevenue, 2),
             'last_month_revenue' => round((float) $row->last_month_revenue + $lastMonthSaleRevenue, 2),
-            'pending_invoices' => (int) $row->pending_invoices,
+            'pending_invoices' => (clone $invoices)->where('status', 'pending')->count(),
         ];
     }
 

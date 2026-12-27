@@ -21,6 +21,7 @@ use Illuminate\Validation\Rule;
  */
 class StoreAppointmentRequest extends FormRequest
 {
+    use \App\Http\Requests\Concerns\SchedulesForTeam;
     use \App\Http\Requests\Concerns\TransportRules;
     use RecurrenceRules;
 
@@ -53,8 +54,11 @@ class StoreAppointmentRequest extends FormRequest
 
     private function assertClientIsOwnClient(Validator $validator): void
     {
+        // Agendando para um colega, vale o cliente de qualquer um dos dois.
         $isClient = app(ProfessionalClientsQuery::class)
-            ->isClientOf((int) $this->user()->id, (int) $this->input('client_id'));
+            ->queryForAny(array_unique([$this->user()->id, $this->targetProfessional()->id]))
+            ->whereKey((int) $this->input('client_id'))
+            ->exists();
 
         if (! $isClient) {
             $validator->errors()->add(
@@ -67,6 +71,7 @@ class StoreAppointmentRequest extends FormRequest
     public function rules(CommercialScopeResolver $scope): array
     {
         return [
+            ...$this->professionalRules(),
             'client_id' => ['required', 'exists:users,id'],
             'pet_id' => ['required', 'exists:pets,id'],
             'appointment_date' => ['required', 'date', 'after_or_equal:'.\App\Support\BusinessClock::todayString()],
@@ -84,18 +89,12 @@ class StoreAppointmentRequest extends FormRequest
             // `service_id`/`price` únicos: contrato §13.2 os mantém como caminho LEGADO
             // (deprecado, não removido) — quando informado sem `price`, o controller
             // preenche a ESTIMATIVA pré-atendimento a partir de `Service.price`.
-            'service_id' => ['nullable', 'integer', Rule::exists('services', 'id')->where('professional_id', $this->user()->id)],
+            'service_id' => ['nullable', 'integer', $this->offeredServiceRule()],
             'price' => ['nullable', 'numeric', 'min:0', 'max:99999.99'],
             // Contrato §13.2/§13.7: um agendamento pode ter vários serviços ao mesmo
             // tempo (consulta + vacina + banho). Quando enviado, SUBSTITUI o caminho
             // legado acima como fonte do preço estimado.
-            'services' => ['nullable', 'array', 'min:1'],
-            'services.*.service_id' => [
-                'required_with:services', 'integer',
-                Rule::exists('services', 'id')->where('professional_id', $this->user()->id),
-            ],
-            'services.*.quantity' => ['nullable', 'numeric', 'min:0.01'],
-            'services.*.unit_price' => ['nullable', 'numeric', 'min:0'],
+            ...$this->servicesRules(),
             // PLANO 2.7: sessão de pacote agendada ("agendar sessão" do pacote) — pacote do
             // mesmo cliente, não cancelado.
             'sold_package_id' => ['nullable', 'integer', Rule::exists('sold_packages', 'id')

@@ -87,7 +87,7 @@ class ProfessionalSearchCardResource extends ProfessionalSearchResource
      */
     private function reputation(?object $professional): array
     {
-        $minPrice = $professional?->services?->where('active', true)->min('price');
+        $minPrice = $professional?->services?->where('active', true)->whereNull('system_key')->min('price');
 
         return [
             'average_rating' => (float) ($professional?->average_rating ?? 0),

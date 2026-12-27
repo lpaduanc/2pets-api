@@ -47,8 +47,8 @@ class OrganizationWideBlockTest extends TestCase
         BlockedTime::create([
             'professional_id' => null,
             'organization_id' => $organization->id,
-            'start_datetime' => $nextMonday->copy()->setTime(0, 0),
-            'end_datetime' => $nextMonday->copy()->setTime(23, 59),
+            'start_datetime' => \App\Support\BusinessClock::instantOf($nextMonday->copy()->setTime(0, 0)),
+            'end_datetime' => \App\Support\BusinessClock::instantOf($nextMonday->copy()->setTime(23, 59)),
             'reason' => 'Feriado municipal',
         ]);
 
@@ -91,8 +91,8 @@ class OrganizationWideBlockTest extends TestCase
         BlockedTime::create([
             'professional_id' => $blockedProfessional->id,
             'organization_id' => $organization->id,
-            'start_datetime' => $nextMonday->copy()->setTime(0, 0),
-            'end_datetime' => $nextMonday->copy()->setTime(23, 59),
+            'start_datetime' => \App\Support\BusinessClock::instantOf($nextMonday->copy()->setTime(0, 0)),
+            'end_datetime' => \App\Support\BusinessClock::instantOf($nextMonday->copy()->setTime(23, 59)),
             'reason' => 'Compromisso pessoal',
         ]);
 

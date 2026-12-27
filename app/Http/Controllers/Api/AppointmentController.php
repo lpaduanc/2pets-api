@@ -16,6 +16,7 @@ use App\Models\SoldPackage;
 use App\Services\Appointment\AppointmentServicesWriter;
 use App\Services\Appointment\AppointmentStatusTransitionService;
 use App\Services\Appointment\Recurrence\AppointmentSeriesService;
+use App\Services\Booking\Agenda\AgendaTeam;
 use App\Services\Transport\PetTransportService;
 use App\Services\Transport\TransportQuoteService;
 use Carbon\Carbon;
@@ -46,6 +47,7 @@ class AppointmentController extends Controller
         private readonly AppointmentSeriesService $series,
         private readonly PetTransportService $transports,
         private readonly TransportQuoteService $transportQuotes,
+        private readonly AgendaTeam $agendaTeam,
     ) {}
 
     public function index(Request $request)
@@ -88,7 +90,7 @@ class AppointmentController extends Controller
         $recurrence = $data['recurrence'] ?? null;
         $resolutions = $data['resolutions'] ?? [];
         $transport = $data['transport'] ?? null;
-        unset($data['recurrence'], $data['resolutions'], $data['transport']);
+        unset($data['recurrence'], $data['resolutions'], $data['transport'], $data['professional_id']);
         $organizationId = $request->user()->activeOrganizationId();
 
         // PLANO 3.7: endereço fora da área recusa ANTES de criar qualquer agendamento.
@@ -109,7 +111,7 @@ class AppointmentController extends Controller
     {
         // PLANO 3.1: com `recurrence`, cria a série (409 com os conflitos, se houver).
         if ($recurrence !== null) {
-            $first = $this->series->create($request->user(), $data + ['organization_id' => $organizationId], $recurrence, $resolutions);
+            $first = $this->series->create($request->targetProfessional(), $data + ['organization_id' => $organizationId], $recurrence, $resolutions, $request->user());
 
             // PLANO 3.7: o leva e traz vale para cada ocorrência da série (mesmo endereço).
             if ($transport !== null) {
@@ -129,7 +131,7 @@ class AppointmentController extends Controller
         $services = $data['services'] ?? null;
         unset($data['services']);
 
-        $data['professional_id'] = $request->user()->id;
+        $data['professional_id'] = $request->targetProfessional()->id;
         $data['status'] = AppointmentStatus::SCHEDULED->value;
         // Explícito em vez de depender do DEFAULT da coluna — contrato §E: o DEFAULT
         // mascarava a intenção de toda linha criada por este controller.
@@ -185,7 +187,7 @@ class AppointmentController extends Controller
 
     public function update(UpdateAppointmentRequest $request, $id)
     {
-        $appointment = Appointment::where('professional_id', $request->user()->id)->findOrFail($id);
+        $appointment = $this->agendaTeam->findManageable($request->user(), $id);
         $data = $request->validated();
         $scope = $data['scope'] ?? 'this';
         $recurrence = $data['recurrence'] ?? null;
@@ -297,7 +299,7 @@ class AppointmentController extends Controller
      */
     public function destroy(Request $request, $id)
     {
-        $appointment = Appointment::where('professional_id', $request->user()->id)->findOrFail($id);
+        $appointment = $this->agendaTeam->findManageable($request->user(), $id);
         $scope = $request->validate(['scope' => ['nullable', 'in:this,this_and_following']])['scope'] ?? 'this';
 
         if ($appointment->series_id !== null && $scope === 'this_and_following') {

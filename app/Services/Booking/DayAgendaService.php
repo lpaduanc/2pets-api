@@ -3,6 +3,7 @@
 namespace App\Services\Booking;
 
 use App\Enums\OrganizationRole;
+use App\Http\Resources\AgendaAppointmentResource;
 use App\Models\Appointment;
 use App\Models\OrganizationMember;
 use App\Models\User;
@@ -26,7 +27,7 @@ final class DayAgendaService
     /**
      * @return Collection<int, array{id: int, name: string, role: ?string, role_label: ?string, appointments: Collection<int, Appointment>}>
      */
-    public function build(User $requestingUser, Carbon $date, ?int $locationId, ?int $areaId): Collection
+    public function build(User $requestingUser, Carbon $date, ?int $locationId, ?int $areaId, int $days = 1): Collection
     {
         $organizationId = $requestingUser->activeOrganizationId();
 
@@ -34,7 +35,7 @@ final class DayAgendaService
             ? $this->organizationResources($organizationId, $locationId, $areaId)
             : $this->soloResource($requestingUser);
 
-        $appointmentsByProfessional = $this->appointmentsForDate($resources->pluck('id'), $date, $locationId);
+        $appointmentsByProfessional = $this->appointmentsForDate($resources->pluck('id'), $date, $locationId, $days);
 
         return $resources->map(fn (array $resource): array => [
             ...$resource,
@@ -122,26 +123,21 @@ final class DayAgendaService
      * @param  Collection<int, int>  $professionalIds
      * @return Collection<int, Collection<int, Appointment>> chave = professional_id
      */
-    private function appointmentsForDate(Collection $professionalIds, Carbon $date, ?int $locationId): Collection
+    private function appointmentsForDate(Collection $professionalIds, Carbon $date, ?int $locationId, int $days): Collection
     {
         $startOfDay = $date->copy()->startOfDay();
-        $startOfNextDay = $startOfDay->copy()->addDay();
+        $end = $startOfDay->copy()->addDays($days);
 
         return Appointment::query()
             ->whereIn('professional_id', $professionalIds)
             ->where('appointment_date', '>=', $startOfDay)
-            ->where('appointment_date', '<', $startOfNextDay)
+            ->where('appointment_date', '<', $end)
             ->when($locationId !== null, fn ($query) => $query->where('location_id', $locationId))
             // `appointmentType` alimenta a cor da grade (item 14, achado do frontend) — sem
             // eager load aqui, `AppointmentResource` devolveria `appointment_type: null`
             // mesmo quando o agendamento tem um vínculo, o que é pior que omitir o campo.
-            // `client.*`: `UserResource` do cliente lê papéis, perfil profissional e vínculos
-            // (`is_veterinarian`, `can_register_new_patient`, `organizations`) — sem o eager
-            // load cada agendamento disparava as suas próprias queries (N+1).
-            ->with([
-                'pet', 'service', 'appointmentType',
-                'client.roles', 'client.professional', 'client.activeOrganizationMemberships.organization',
-            ])
+            ->with(AgendaAppointmentResource::RELATIONS)
+            ->orderBy('appointment_date')
             ->orderBy('appointment_time')
             ->get()
             ->groupBy('professional_id');

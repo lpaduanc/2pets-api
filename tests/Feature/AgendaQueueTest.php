@@ -69,6 +69,28 @@ class AgendaQueueTest extends TestCase
             ->assertJsonPath('next.0.queue_label', 'waiting');
     }
 
+    /** Cada atendimento a mais não pode custar consultas a mais (era 4 por linha). */
+    public function test_queue_query_count_does_not_grow_with_the_day(): void
+    {
+        $vet = User::factory()->professional()->create();
+        Sanctum::actingAs($vet);
+        $count = function (int $appointments) use ($vet): int {
+            for ($i = 0; $i < $appointments; $i++) {
+                $client = User::factory()->tutor()->create();
+                $this->appointment($vet, null, $client, Pet::factory()->create(['user_id' => $client->id]), 'scheduled');
+            }
+            \DB::flushQueryLog();
+            \DB::enableQueryLog();
+            $this->getJson('/api/professional/agenda/queue?date='.now()->toDateString())->assertOk();
+
+            return count(\DB::getQueryLog());
+        };
+
+        $count(1); // aquece permissões em cache
+        $few = $count(1);
+        $this->assertSame($few, $count(8));
+    }
+
     private function appointment(User $professional, ?Organization $organization, User $client, Pet $pet, string $status): Appointment
     {
         return Appointment::create([

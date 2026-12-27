@@ -7,7 +7,9 @@ use App\Models\Availability;
 use App\Models\BlockedTime;
 use App\Models\Organization;
 use App\Services\Organization\OrganizationTeamService;
+use App\Support\BusinessClock;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
 /**
@@ -102,8 +104,8 @@ final class AvailableDaysCalculator
      */
     private function blockedTimesInMonth(array $professionalIds, AvailabilityDaysQuery $query): Collection
     {
-        $start = $query->month->copy()->startOfMonth();
-        $end = $query->month->copy()->endOfMonth();
+        $start = BusinessClock::instantOf($query->month->copy()->startOfMonth());
+        $end = BusinessClock::instantOf($query->month->copy()->endOfMonth());
 
         $specific = BlockedTime::whereIn('professional_id', $professionalIds)
             ->where('start_datetime', '<', $end)
@@ -124,7 +126,7 @@ final class AvailableDaysCalculator
     /**
      * @return Collection<int, BlockedTime>
      */
-    private function broadBlockedTimesInMonth(AvailabilityDaysQuery $query, Carbon $start, Carbon $end): Collection
+    private function broadBlockedTimesInMonth(AvailabilityDaysQuery $query, CarbonInterface $start, CarbonInterface $end): Collection
     {
         $scope = $this->broadBlockScope($query);
         if ($scope === null) {
@@ -162,7 +164,7 @@ final class AvailableDaysCalculator
     private function datesInMonth(Carbon $month): Collection
     {
         $start = $month->copy()->startOfMonth();
-        $today = Carbon::parse(\App\Support\BusinessClock::todayString());
+        $today = Carbon::parse(BusinessClock::todayString());
         $firstRelevant = $start->lessThan($today) ? $today->copy() : $start->copy();
         $end = $month->copy()->endOfMonth();
 
@@ -218,8 +220,8 @@ final class AvailableDaysCalculator
      */
     private function isWindowFullyBlocked(Carbon $date, Availability $window, Collection $blocksForProfessional): bool
     {
-        $windowStart = Carbon::parse($date->format('Y-m-d').' '.$window->start_time);
-        $windowEnd = Carbon::parse($date->format('Y-m-d').' '.$window->end_time);
+        $windowStart = BusinessClock::instantOf(Carbon::parse($date->format('Y-m-d').' '.$window->start_time));
+        $windowEnd = BusinessClock::instantOf(Carbon::parse($date->format('Y-m-d').' '.$window->end_time));
 
         return $blocksForProfessional->contains(
             fn (BlockedTime $block): bool => $block->start_datetime->lessThanOrEqualTo($windowStart)

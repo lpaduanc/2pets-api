@@ -11,12 +11,8 @@ use Carbon\CarbonImmutable;
 /**
  * Transferência entre contas da própria clínica — contrato
  * docs/gap-simplesvet/02-financeiro-plano-de-contas-dre.md. Nunca entra na DRE: move saldo das
- * duas contas (via `AccountBalanceService`, que soma os `cash_register_movements` — ver nota
- * abaixo), não é receita nem despesa.
- *
- * Hoje a transferência é registrada como documento (`financial_transfers`); o saldo derivado
- * das duas contas envolvidas muda no extrato quando o item 04 also passa a somar esta tabela em
- * `AccountBalanceService` — fora do escopo desta entrega (a spec só pede o registro).
+ * duas contas (`AccountLedgerQuery` soma esta tabela no saldo e no extrato), não é receita nem
+ * despesa.
  */
 final class FinancialTransferService
 {

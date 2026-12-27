@@ -5,6 +5,7 @@ namespace App\Policies;
 use App\Enums\ServiceCategory;
 use App\Models\Appointment;
 use App\Models\User;
+use App\Services\Booking\Agenda\AgendaTeam;
 
 /**
  * Contrato docs/atendimento-veterinario/09-faturamento-do-atendimento.md §5/§13.3: só
@@ -37,17 +38,17 @@ class AppointmentPolicy
      * `POST professional/appointments/{id}/confirm` — Fase 4 do fluxo de agendamento:
      * mesma régua de posse de `manageCharges` (autor OU dono da organização), sem a
      * exceção de colega de internação — confirmar/recusar é decisão de quem vai atender,
-     * nunca de um colega de plantão qualquer.
+     * nunca de um colega de plantão qualquer. Quem gere a agenda da equipe (`AgendaTeam`) também.
      */
     public function confirm(User $user, Appointment $appointment): bool
     {
-        return $this->isAuthorOrOrganizationOwner($user, $appointment);
+        return $this->isAuthorOrOrganizationOwner($user, $appointment) || app(AgendaTeam::class)->canManage($user, $appointment);
     }
 
     /** `POST professional/appointments/{id}/reject` — mesma régua de `confirm()`. */
     public function reject(User $user, Appointment $appointment): bool
     {
-        return $this->isAuthorOrOrganizationOwner($user, $appointment);
+        return $this->isAuthorOrOrganizationOwner($user, $appointment) || app(AgendaTeam::class)->canManage($user, $appointment);
     }
 
     /**

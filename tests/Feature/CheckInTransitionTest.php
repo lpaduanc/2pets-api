@@ -7,6 +7,8 @@ use App\Models\Appointment;
 use App\Models\Pet;
 use App\Models\Professional;
 use App\Models\User;
+use App\Support\BusinessClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -28,7 +30,7 @@ class CheckInTransitionTest extends TestCase
             'professional_id' => $professional->id,
             'client_id' => $tutor->id,
             'pet_id' => $pet->id,
-            'appointment_date' => now()->startOfDay(),
+            'appointment_date' => BusinessClock::todayString(),
             'appointment_time' => now()->format('H:i'),
             'duration' => 30,
             'type' => 'consultation',
@@ -50,12 +52,23 @@ class CheckInTransitionTest extends TestCase
         $this->assertNotNull($appointment->fresh()->checked_in_at);
     }
 
+    /** 21h30 em Brasília já é o dia seguinte em UTC. */
+    public function test_check_in_works_at_night(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 21:30', BusinessClock::timezone()));
+        $vet = User::factory()->professional()->create();
+        $appointment = $this->appointment($vet, ['appointment_date' => '2026-12-26']);
+        Sanctum::actingAs($vet);
+
+        $this->postJson("/api/professional/appointments/{$appointment->id}/check-in")->assertOk();
+    }
+
     public function test_check_in_rejects_appointment_from_another_day(): void
     {
         $professional = User::factory()->professional()->create();
         Professional::factory()->create(['user_id' => $professional->id]);
         $appointment = $this->appointment($professional, [
-            'appointment_date' => now()->addDay()->startOfDay(),
+            'appointment_date' => BusinessClock::today()->addDay()->toDateString(),
         ]);
 
         Sanctum::actingAs($professional);

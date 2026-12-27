@@ -95,17 +95,21 @@ use App\Http\Controllers\Api\Professional\BlockedTimeController as ProfessionalB
 use App\Http\Controllers\Api\ProfessionalClientController;
 use App\Http\Controllers\Api\ProfessionalDashboardController;
 use App\Http\Controllers\Api\ProfessionalLegalProfileController;
+use App\Http\Controllers\Api\Profile\PublicPageController;
 use App\Http\Controllers\Api\Public\AddressSearchController;
 use App\Http\Controllers\Api\Public\BookingController;
 use App\Http\Controllers\Api\Public\DocumentVerificationController;
 use App\Http\Controllers\Api\Public\MasterDataController;
+use App\Http\Controllers\Api\Public\NextSlotController;
 use App\Http\Controllers\Api\Public\PetCardController as PublicPetCardController;
 use App\Http\Controllers\Api\Public\PostalCodeController;
 use App\Http\Controllers\Api\Public\ProfessionalController;
 use App\Http\Controllers\Api\Public\QuoteDecisionController;
 use App\Http\Controllers\Api\Public\ReverseGeocodeController;
+use App\Http\Controllers\Api\Public\ReviewController as PublicReviewController;
 use App\Http\Controllers\Api\Public\SearchController;
 use App\Http\Controllers\Api\Public\TeamController;
+use App\Http\Controllers\Api\ReceivedReviewController;
 use App\Http\Controllers\Api\ReminderController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\Reports\OperationalPanelController;
@@ -223,8 +227,15 @@ Route::prefix('public')->middleware('throttle:postal-code')->group(function () {
     Route::get('/postal-code/{zipCode}', PostalCodeController::class);
 });
 
+// Grupo próprio: o `throttle:30,1` anônimo soma no mesmo contador todas as rotas que o usam, e
+// quinze visitas na mesma rede já deixavam o perfil fora do ar.
+Route::prefix('public')->middleware('throttle:public-profile')->group(function () {
+    Route::get('/professionals/{id}', [ProfessionalController::class, 'show'])->middleware('locale');
+    Route::get('/professionals/{id}/reviews', PublicReviewController::class)->whereNumber('id');
+    Route::get('/professionals/{id}/next-slot', NextSlotController::class)->whereNumber('id');
+});
+
 Route::prefix('public')->middleware('throttle:30,1')->group(function () {
-    Route::get('/professionals/{id}', [ProfessionalController::class, 'show']);
     // Fase 2 do fluxo de agendamento — equipe do estabelecimento (clínica/petshop/etc.).
     // Segmento literal "team" DEPOIS de um parâmetro dinâmico não colide com o `show`
     // acima (métodos e URIs completos diferentes), mas fica perto dele de propósito.
@@ -299,9 +310,9 @@ Route::prefix('public')->middleware(['auth:sanctum', 'throttle:60,1'])->group(fu
 });
 
 // ---------------------------------------------------------------
-// Protected routes — auth required, 60 requests/min
+// Protected routes — auth required; teto por pessoa em `RateLimiter::for('authenticated')`
 // ---------------------------------------------------------------
-Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
+Route::middleware(['auth:sanctum', 'throttle:authenticated'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/user', [AuthController::class, 'user']);
 
@@ -344,6 +355,19 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     Route::post('/profile/avatar', [UserController::class, 'updateAvatar']);
     Route::delete('/profile/avatar', [UserController::class, 'destroyAvatar']);
 
+    // Página pública do profissional ("Minha página"): capa, galeria, link e o que falta
+    // preencher. Sempre a do próprio usuário logado; nenhuma rota recebe id de usuário.
+    Route::prefix('profile/public-page')->controller(PublicPageController::class)->group(function () {
+        Route::get('/', 'show');
+        Route::put('/whatsapp', 'updateWhatsApp');
+        Route::post('/cover', 'updateCover');
+        Route::delete('/cover', 'destroyCover');
+        Route::post('/gallery', 'storePhoto');
+        Route::put('/gallery/order', 'reorder');
+        Route::put('/gallery/{mediaId}', 'updateCaption')->whereNumber('mediaId');
+        Route::delete('/gallery/{mediaId}', 'destroyPhoto')->whereNumber('mediaId');
+    });
+
     // Dashboard stats for tutor
     Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
 
@@ -381,7 +405,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     // Pet routes — literal segments must be declared before apiResource so
     // `/pets/search` and `/pets/health-summary` don't get captured by the
     // `/pets/{pet}` show route.
-    Route::get('/pets/search', [PetController::class, 'search']);
+    Route::get('/pets/search', [PetController::class, 'search'])->middleware('throttle:sensitive');
 
     // Aggregated health roll-up of every pet of the authenticated tutor — replaces
     // the 2xN per-pet requests the health dashboard used to fire.
@@ -875,7 +899,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         Route::middleware('permission:partner-payouts.manage')->group(function (): void {
             // "candidates" é segmento literal ANTES de `partner-payouts/{id}` — mesma armadilha
             // de "lookup"/"pending" já documentada em outras rotas deste arquivo.
-            Route::get('partner-candidates', [PartnerPayoutController::class, 'candidates']);
+            Route::get('partner-candidates', [PartnerPayoutController::class, 'candidates'])->middleware('throttle:sensitive');
             Route::post('partner-payouts/{id}/reconcile', [PartnerPayoutController::class, 'reconcile']);
             Route::apiResource('partner-payouts', PartnerPayoutController::class)->only(['index', 'store']);
         });
@@ -1223,7 +1247,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
 
         // Portal do cliente — convite fora do fluxo de agendamento (docs/gap-simplesvet/
         // specs/19-portal-do-cliente-spec.md, Achado 1).
-        Route::post('clients/{id}/invite', [ProfessionalClientController::class, 'invite']);
+        Route::post('clients/{id}/invite', [ProfessionalClientController::class, 'invite'])->middleware('throttle:sensitive');
         Route::get('clients/{id}/portal-status', [ProfessionalClientController::class, 'portalStatus']);
 
         // Conta corrente do cliente — contrato docs/gap-simplesvet/specs/
@@ -1253,7 +1277,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         // massa, não um único registro (mesma régua do painel operacional abaixo).
         // `relationship-profile` (um cliente só) e `lifecycle-distribution` (agregado sem PII)
         // ficam de fora de propósito.
-        Route::post('clients/search', [ClientSearchController::class, 'search'])
+        Route::post('clients/search', [ClientSearchController::class, 'search'])->middleware('throttle:sensitive')
             ->middleware('permission:clients.contact.view-bulk');
         Route::get('clients/{id}/relationship-profile', [ClientSearchController::class, 'show'])->whereNumber('id');
         Route::get('clients/{id}/tags', [ClientTagController::class, 'index']);
@@ -1317,6 +1341,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
 
         // Professional Dashboard Stats
         Route::get('dashboard/stats', [ProfessionalDashboardController::class, 'stats']);
+        Route::get('business-insights', \App\Http\Controllers\Api\Insights\BusinessInsightsController::class);
 
         // Conta corrente do cliente — contrato docs/gap-simplesvet/specs/
         // 11-conta-corrente-do-cliente-spec.md.
@@ -1354,6 +1379,8 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
         // (achado desta passada final).
         Route::middleware('permission:agenda.view.own|agenda.view.any')->group(function (): void {
             Route::get('agenda/day', [\App\Http\Controllers\Api\Professional\AgendaController::class, 'day']);
+            Route::get('agenda/filters', [\App\Http\Controllers\Api\Professional\AgendaController::class, 'filters']);
+            Route::get('agenda/list', [\App\Http\Controllers\Api\Professional\AgendaController::class, 'list']);
             Route::get('agenda/queue', [\App\Http\Controllers\Api\Professional\AgendaController::class, 'queue']);
 
             // Seletor de unidade do filtro `location_id` acima — achado do frontend, não
@@ -1410,13 +1437,13 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     });
 
     // AI Guardian Route (V3 — gated)
-    Route::post('/ai/analyze', [AiController::class, 'analyze'])->middleware('feature:ai_guardian');
+    Route::post('/ai/analyze', [AiController::class, 'analyze'])->middleware(['feature:ai_guardian', 'throttle:sensitive']);
 
     // AI Business Insight Route (V3 — gated)
-    Route::post('/ai/business-analyze', [AiBusinessController::class, 'analyze'])->middleware('feature:ai_business');
+    Route::post('/ai/business-analyze', [AiBusinessController::class, 'analyze'])->middleware(['feature:ai_business', 'throttle:sensitive']);
 
     // AI Business Insights Dashboard (V3 — gated)
-    Route::get('/professional/ai/insights', [AiBusinessInsightsController::class, 'generateInsights'])->middleware('feature:ai_business');
+    Route::get('/professional/ai/insights', [AiBusinessInsightsController::class, 'generateInsights'])->middleware(['feature:ai_business', 'throttle:sensitive']);
 
     // Notifications
     Route::prefix('notifications')->group(function () {
@@ -1433,7 +1460,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     // Payments
     Route::prefix('payments')->group(function () {
         Route::post('/', [PaymentController::class, 'create']);
-        Route::post('/validate-coupon', [PaymentController::class, 'validateCoupon']);
+        Route::post('/validate-coupon', [PaymentController::class, 'validateCoupon'])->middleware('throttle:sensitive');
         Route::get('/{id}', [PaymentController::class, 'show']);
         Route::post('/{id}/refund', [PaymentController::class, 'refund']);
     });
@@ -1442,7 +1469,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     Route::prefix('messages')->group(function () {
         Route::get('/conversations', [MessageController::class, 'conversations']);
         Route::get('/conversations/{id}', [MessageController::class, 'show']);
-        Route::post('/send', [MessageController::class, 'send']);
+        Route::post('/send', [MessageController::class, 'send'])->middleware('throttle:sensitive');
         Route::post('/conversations/{id}/read', [MessageController::class, 'markAsRead']);
         Route::get('/unread-count', [MessageController::class, 'unreadCount']);
     });
@@ -1451,6 +1478,7 @@ Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
     Route::prefix('reviews')->group(function () {
         Route::get('/professional/{professionalId}', [ReviewController::class, 'index']);
         Route::post('/', [ReviewController::class, 'store']);
+        Route::get('/received', ReceivedReviewController::class);
         Route::post('/{id}/response', [ReviewController::class, 'addResponse']);
         Route::post('/{id}/flag', [ReviewController::class, 'flag']);
         Route::post('/{id}/helpful', [ReviewController::class, 'toggleHelpful']);

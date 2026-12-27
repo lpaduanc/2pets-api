@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\AppointmentStatus;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -90,6 +91,17 @@ class Appointment extends Model
             ])
             ->logOnlyDirty()
             ->dontSubmitEmptyLogs();
+    }
+
+    /**
+     * Início em hora de parede. A hora mora em `appointment_time`; `appointment_date` só a carrega
+     * em agendamento antigo feito pelo tutor, e nos do profissional vem 00:00.
+     */
+    public function startsAt(): Carbon
+    {
+        $start = $this->appointment_date->copy();
+
+        return $this->appointment_time === null ? $start : $start->setTimeFrom($this->appointment_time);
     }
 
     public function professional(): BelongsTo

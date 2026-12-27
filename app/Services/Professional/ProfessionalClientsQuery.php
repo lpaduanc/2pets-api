@@ -2,10 +2,13 @@
 
 namespace App\Services\Professional;
 
+use App\Models\Appointment;
+use App\Models\Invoice;
 use App\Models\PetVetAccess;
 use App\Models\ProfessionalClient;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /**
  * Query object: "quem é cliente deste profissional". Extraído de
@@ -17,7 +20,7 @@ use Illuminate\Database\Eloquent\Builder;
  * `PetVetAccess`).
  *
  * Um usuário que se encaixa em mais de uma fonte aparece uma única vez — é um único
- * `WHERE ... OR ...`, não uma união de listas.
+ * `WHERE id IN (união das fontes)`.
  */
 final class ProfessionalClientsQuery
 {
@@ -41,17 +44,22 @@ final class ProfessionalClientsQuery
      */
     public function queryForAny(array $professionalIds): Builder
     {
-        return User::whereNotIn('id', $professionalIds)
-            ->where(function (Builder $query) use ($professionalIds) {
-                $query->whereHas('appointmentsAsClient', function ($q) use ($professionalIds) {
-                    $q->whereIn('professional_id', $professionalIds);
-                })
-                    ->orWhereHas('invoicesAsClient', function ($q) use ($professionalIds) {
-                        $q->whereIn('professional_id', $professionalIds);
-                    })
-                    ->orWhereIn('id', $this->tutorIdsWithActiveGrantTo($professionalIds))
-                    ->orWhereIn('id', $this->manuallyLinkedClientIds($professionalIds));
-            });
+        return User::whereNotIn('id', $professionalIds)->whereIn('id', $this->clientIds($professionalIds));
+    }
+
+    /**
+     * União dos ids a partir de cada fonte, e só então a tabela de usuários pela chave. A versão
+     * com `EXISTS ... OR EXISTS ...` obrigava o banco a percorrer TODOS os usuários do sistema
+     * para achar os clientes de um profissional.
+     *
+     * @param  list<int>  $professionalIds
+     */
+    private function clientIds(array $professionalIds): QueryBuilder
+    {
+        return Appointment::query()->whereIn('professional_id', $professionalIds)->select('client_id')->toBase()
+            ->union(Invoice::query()->whereIn('professional_id', $professionalIds)->select('client_id')->toBase())
+            ->union($this->tutorIdsWithActiveGrantTo($professionalIds))
+            ->union($this->manuallyLinkedClientIds($professionalIds));
     }
 
     public function isClientOf(int $professionalId, int $userId): bool
@@ -60,25 +68,30 @@ final class ProfessionalClientsQuery
     }
 
     /**
-     * Subquery-style helper returning tutor IDs whose pets have an active grant for this professional.
+     * Tutores de pets com acesso ativo para estes profissionais.
+     *
+     * @param  list<int>  $professionalIds
      */
-    /** @param  list<int>  $professionalIds */
-    private function tutorIdsWithActiveGrantTo(array $professionalIds)
+    private function tutorIdsWithActiveGrantTo(array $professionalIds): QueryBuilder
     {
         return PetVetAccess::query()
             ->whereIn('veterinarian_id', $professionalIds)
             ->active()
             ->join('pets', 'pets.id', '=', 'pet_vet_accesses.pet_id')
-            ->distinct()
-            ->pluck('pets.user_id');
+            ->select('pets.user_id')
+            ->toBase();
     }
 
-    /** IDs de cliente com vínculo manual vivo (`professional_clients`, ver `ProfessionalClientController::store`). */
-    /** @param  list<int>  $professionalIds */
-    private function manuallyLinkedClientIds(array $professionalIds)
+    /**
+     * Clientes com vínculo manual vivo (`professional_clients`, ver `ProfessionalClientController::store`).
+     *
+     * @param  list<int>  $professionalIds
+     */
+    private function manuallyLinkedClientIds(array $professionalIds): QueryBuilder
     {
         return ProfessionalClient::query()
             ->whereIn('professional_id', $professionalIds)
-            ->pluck('client_id');
+            ->select('client_id')
+            ->toBase();
     }
 }

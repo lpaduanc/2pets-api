@@ -13,7 +13,7 @@ class FavoriteController extends Controller
     public function index(Request $request): JsonResponse
     {
         $favorites = Favorite::where('user_id', $request->user()->id)
-            ->with(['professional.professional', 'professional.professional.services'])
+            ->with(['professional.professional', 'professional.professional.services', 'professional.media'])
             ->latest()
             ->paginate(15);
 
@@ -52,10 +52,11 @@ class FavoriteController extends Controller
             ]);
         }
 
-        Favorite::create([
-            'user_id' => $userId,
-            'professional_id' => $professionalId,
-        ]);
+        // O favorito removido fica como excluído e o par é único na tabela: criar outro quebrava
+        // quem favoritava de novo.
+        Favorite::withTrashed()
+            ->firstOrCreate(['user_id' => $userId, 'professional_id' => $professionalId])
+            ->restore();
 
         return response()->json([
             'favorited' => true,

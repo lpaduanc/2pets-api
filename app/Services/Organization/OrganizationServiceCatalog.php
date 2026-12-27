@@ -33,6 +33,8 @@ final class OrganizationServiceCatalog
         return Service::query()
             ->where('organization_id', $organization->id)
             ->where('active', true)
+            // Serviço do sistema ("Leva e traz") acompanha um atendimento: ninguém o agenda sozinho.
+            ->whereNull('system_key')
             ->get()
             ->groupBy(fn (Service $service): string => ServiceNameNormalizer::normalize($service->name))
             ->map(fn (Collection $group): array => $this->summarize($group))

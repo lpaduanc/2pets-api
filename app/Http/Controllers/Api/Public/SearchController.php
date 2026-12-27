@@ -87,7 +87,7 @@ class SearchController extends Controller
         $query = User::query()
             ->visibleProfessional()
             ->whereHas('professional', fn ($q) => $q->where('is_featured', true))
-            ->with(['professional', 'professional.services']);
+            ->with(['professional', 'professional.services', 'media']);
 
         $this->applyFeaturedDistance($query, $request);
         TeamSizeQuery::applyTo($query);

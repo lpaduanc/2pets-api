@@ -70,6 +70,35 @@ class ProfessionalDashboardScopeTest extends TestCase
         $this->assertSame('clinic_owner', $response->json('data.professionalContext.role'));
     }
 
+    /** Atividade recente e total de clientes somam a equipe, sem repetir o cliente de dois colegas. */
+    public function test_recent_activity_is_the_latest_of_the_whole_team(): void
+    {
+        $owner = $this->createProfessionalUser('clinic_owner', 'clinic');
+        $vet = $this->createProfessionalUser('clinic_vet', 'clinic');
+        $organization = Organization::factory()->create();
+        OrganizationMember::factory()->owner()->create(['organization_id' => $organization->id, 'user_id' => $owner->id]);
+        OrganizationMember::factory()->create(['organization_id' => $organization->id, 'user_id' => $vet->id, 'role' => 'veterinarian']);
+        $client = User::factory()->tutor()->create();
+        $pet = Pet::factory()->create(['user_id' => $client->id]);
+
+        $ids = [];
+        foreach ([[$owner, 5], [$vet, 4], [$vet, 3], [$owner, 2], [$vet, 1]] as [$professional, $hoursAgo]) {
+            $this->travelTo(now()->subHours($hoursAgo));
+            $ids[] = Appointment::create([
+                'professional_id' => $professional->id, 'client_id' => $client->id, 'pet_id' => $pet->id,
+                'appointment_date' => now()->toDateString(), 'appointment_time' => '10:00', 'duration' => 30,
+                'type' => 'consultation', 'status' => 'scheduled',
+            ])->id;
+            $this->travelBack();
+        }
+
+        Sanctum::actingAs($owner);
+        $response = $this->getJson('/api/professional/dashboard/stats')->assertOk();
+
+        $this->assertSame(array_reverse(array_slice($ids, 2)), array_column($response->json('data.recentActivity'), 'id'));
+        $this->assertSame(1, $response->json('data.stats.totalClients'));
+    }
+
     public function test_clinic_vet_stats_stay_personal(): void
     {
         $owner = $this->createProfessionalUser('clinic_owner', 'clinic');
@@ -287,6 +316,21 @@ class ProfessionalDashboardScopeTest extends TestCase
 
         $response->assertOk();
         $this->assertNull($response->json('data.stats.documentVerificationStatus'));
+    }
+
+    public function test_todays_schedule_shows_clock_time_and_service_name(): void
+    {
+        $vet = \App\Models\User::factory()->professional()->create();
+        \App\Models\Professional::factory()->veterinarian()->create(['user_id' => $vet->id]);
+        $service = \App\Models\Service::create(['professional_id' => $vet->id, 'name' => 'Vacina V10', 'category' => 'vaccination', 'duration' => 20, 'price' => 110, 'active' => true]);
+        \App\Models\Appointment::create([
+            'professional_id' => $vet->id, 'client_id' => \App\Models\User::factory()->tutor()->create()->id, 'service_id' => $service->id,
+            'appointment_date' => \App\Support\BusinessClock::todayString(), 'appointment_time' => '14:30', 'duration' => 20, 'type' => 'vaccination', 'status' => 'confirmed',
+        ]);
+
+        $this->actingAs($vet, 'sanctum')->getJson('/api/professional/dashboard/stats')->assertOk()
+            ->assertJsonPath('data.todayAppointments.0.time', '14:30')
+            ->assertJsonPath('data.todayAppointments.0.service', 'Vacina V10');
     }
 
     public function test_appointments_trend_is_null_without_a_comparison_baseline(): void

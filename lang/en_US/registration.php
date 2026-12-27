@@ -80,6 +80,16 @@ return [
         'languages_spoken' => 'Languages spoken',
     ],
 
+    'pet_transport' => 'Pick-up and drop-off',
+
+    'training_methodology' => [
+        'positive_reinforcement' => 'Positive reinforcement',
+        'clicker' => 'Clicker training',
+        'traditional' => 'Traditional training',
+        'mixed' => 'Mixed method',
+        'behavioral' => 'Behavioral training',
+    ],
+
     'professional_service_item' => [
         'deworming' => 'Deworming',
         'microchip' => 'Microchipping',

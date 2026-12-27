@@ -87,6 +87,18 @@ class FavoriteTest extends TestCase
     // Check status
     // ---------------------------------------------------------------
 
+    public function test_user_can_favorite_again_after_removing(): void
+    {
+        $tutor = User::factory()->tutor()->create();
+        $professional = User::factory()->professional()->create();
+        Sanctum::actingAs($tutor);
+
+        foreach ([true, false, true] as $favorited) {
+            $this->postJson("/api/favorites/{$professional->id}")->assertSuccessful()->assertJsonPath('favorited', $favorited);
+        }
+        $this->getJson("/api/favorites/check/{$professional->id}")->assertJsonPath('favorited', true);
+    }
+
     public function test_user_can_check_favorite_status(): void
     {
         Sanctum::actingAs($this->tutor);
